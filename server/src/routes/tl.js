@@ -10,6 +10,7 @@ import {
   ALLOWED_BUILTIN_SOUNDS,
   decodeBase64Audio,
   deleteUploadedSoundFile,
+  saveUploadedAsset,
   upsertSetting,
 } from '../utils/audio.js';
 
@@ -946,15 +947,14 @@ router.post('/sound/upload', (req, res, next) => {
   try {
     const targetTl = resolveTargetTl(req);
     const { audio, filename: originalName } = req.body || {};
-    const { buf, ext } = decodeBase64Audio(audio);
+    const { buf, ext, mime } = decodeBase64Audio(audio);
 
     const prevUrl = db.prepare('SELECT value FROM settings WHERE key = ?').get(`tl_sale_sound_url_${targetTl.id}`)?.value;
     deleteUploadedSoundFile(prevUrl);
 
     const ts = Date.now();
     const filename = `tl_sound_${targetTl.id}_${ts}.${ext}`;
-    const filePath = path.join(uploadsDir, filename);
-    fs.writeFileSync(filePath, buf);
+    saveUploadedAsset(filename, mime, buf);
 
     const soundUrl = `/uploads/${filename}`;
     const displayName = originalName || `Custom ${ext.toUpperCase()} Sound`;

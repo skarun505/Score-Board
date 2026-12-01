@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { api } from '../api.js';
+import { connectSocket } from '../socket.js';
 import { play } from '../sound.js';
 import DirectoryModal from '../DirectoryModal.jsx';
 
@@ -770,8 +771,23 @@ export default function CounselorPage() {
       .then(setStatuses)
       .catch((e) => e.status === 401 && logout());
     const t = setInterval(loadData, 20000);
-    return () => clearInterval(t);
-  }, [token, loadData]);
+
+    // Real-time Socket.IO listener for instant celebration when TL logs a sale
+    const s = connectSocket({ token });
+    s.on('event:new', (ev) => {
+      if (ev?.telecaller?.id === session?.user?.id) {
+        loadData();
+        if (ev?.status?.is_sale) {
+          play(ev?.tl?.sale_sound || 'bell', { sound_enabled: '1' });
+        }
+      }
+    });
+
+    return () => {
+      clearInterval(t);
+      s.disconnect();
+    };
+  }, [token, loadData, session?.user?.id]);
 
   // Active running undo countdown timer
   useEffect(() => {

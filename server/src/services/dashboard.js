@@ -1,5 +1,7 @@
 import { db, businessDate } from '../db.js';
 
+const BUILD_VERSION = process.env.RENDER_GIT_COMMIT || String(Date.now());
+
 export function getSettings() {
   const rows = db.prepare('SELECT key, value FROM settings').all();
   return Object.fromEntries(rows.map((r) => [r.key, r.value]));
@@ -603,6 +605,7 @@ export function getSnapshot() {
   });
 
   return {
+    build_version: BUILD_VERSION,
     generated_at: now.toISOString(),
     date: today,
     totals: {

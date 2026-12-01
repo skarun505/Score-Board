@@ -173,6 +173,13 @@ export class CloudSyncService {
         );
         CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_user_logins ON user_logins (user_id, login_date);
 
+        CREATE TABLE IF NOT EXISTS uploaded_assets (
+          filename TEXT PRIMARY KEY,
+          mime TEXT NOT NULL,
+          data_base64 TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS audit_log (
           id INTEGER PRIMARY KEY,
           actor_id INTEGER,
@@ -341,6 +348,19 @@ export class CloudSyncService {
           daily_target = EXCLUDED.daily_target,
           active = EXCLUDED.active
       `, [data.id, data.name, data.daily_target || 0, data.active ?? 1]);
+    } else if (table === 'uploaded_assets') {
+      if (op === 'DELETE') {
+        await client.query('DELETE FROM uploaded_assets WHERE filename = $1', [data.filename]);
+      } else {
+        await client.query(`
+          INSERT INTO uploaded_assets (filename, mime, data_base64, updated_at)
+          VALUES ($1, $2, $3, $4)
+          ON CONFLICT (filename) DO UPDATE SET
+            mime = EXCLUDED.mime,
+            data_base64 = EXCLUDED.data_base64,
+            updated_at = EXCLUDED.updated_at
+        `, [data.filename, data.mime, data.data_base64, data.updated_at]);
+      }
     }
   }
 
@@ -461,6 +481,15 @@ export class CloudSyncService {
         `, [s.key, s.value]);
       }
 
+      // 8. Uploaded Assets (custom MP3s & profile photos)
+      const assets = db.prepare('SELECT * FROM uploaded_assets').all();
+      for (const a of assets) {
+        await client.query(`
+          INSERT INTO uploaded_assets (filename, mime, data_base64, updated_at) VALUES ($1,$2,$3,$4)
+          ON CONFLICT (filename) DO UPDATE SET mime = EXCLUDED.mime, data_base64 = EXCLUDED.data_base64, updated_at = EXCLUDED.updated_at
+        `, [a.filename, a.mime, a.data_base64, a.updated_at]);
+      }
+
       await client.query('COMMIT');
       this.lastSyncAt = new Date().toISOString();
       return { ok: true, pushed: { programs: progs.length, users: users.length, events: events.length, batches: batches.length } };
@@ -484,6 +513,12 @@ export class CloudSyncService {
       const events = (await client.query('SELECT * FROM events')).rows;
       const adjs = (await client.query('SELECT * FROM daily_adjustments')).rows;
       const settings = (await client.query('SELECT * FROM settings')).rows;
+      let assets = [];
+      try {
+        assets = (await client.query('SELECT * FROM uploaded_assets')).rows;
+      } catch {
+        // Table might not exist on older cloud schemas yet
+      }
 
       db.transaction(() => {
         // Programs
@@ -513,6 +548,10 @@ export class CloudSyncService {
         // Settings
         const insS = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?,?)');
         for (const s of settings) insS.run(s.key, s.value);
+
+        // Uploaded Assets
+        const insAsset = db.prepare('INSERT OR REPLACE INTO uploaded_assets (filename, mime, data_base64, updated_at) VALUES (?,?,?,?)');
+        for (const a of assets) insAsset.run(a.filename, a.mime, a.data_base64, a.updated_at);
       })();
 
       this.lastSyncAt = new Date().toISOString();

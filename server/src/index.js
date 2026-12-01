@@ -107,8 +107,27 @@ app.use('/api', (req, res) => {
 const dist = path.resolve(__dirname, '../../client/dist');
 app.use(express.static(dist));
 
-/* Serve user-uploaded photos */
+/* Serve user-uploaded photos & custom sounds (with DB fallback across ephemeral deploys) */
 app.use('/uploads', express.static(uploadsDir));
+app.get('/uploads/:filename', (req, res) => {
+  const filename = path.basename(req.params.filename || '');
+  if (!filename) return res.status(404).end();
+  const asset = db.prepare('SELECT mime, data_base64 FROM uploaded_assets WHERE filename = ?').get(filename);
+  if (!asset) return res.status(404).end();
+  try {
+    const buf = Buffer.from(asset.data_base64, 'base64');
+    try {
+      fs.writeFileSync(path.join(uploadsDir, filename), buf);
+    } catch {
+      // Ignore disk write failure on read-only FS
+    }
+    res.setHeader('Content-Type', asset.mime || 'application/octet-stream');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.send(buf);
+  } catch {
+    return res.status(404).end();
+  }
+});
 
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api')) return next();

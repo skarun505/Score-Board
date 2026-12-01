@@ -6,9 +6,10 @@
 import { Router } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, audit, uploadsDir } from '../db.js';
+import { db, audit } from '../db.js';
 import { requireAuth } from '../auth.js';
 import { getSnapshot } from '../services/dashboard.js';
+import { deleteUploadedSoundFile, saveUploadedAsset } from '../utils/audio.js';
 
 const router = Router();
 router.use(requireAuth(['telecaller', 'tl', 'admin']));
@@ -37,8 +38,8 @@ router.post('/photo', (req, res, next) => {
 
     const { buf, ext } = decodeBase64Image(photo);
     const filename = `${req.user.id}.${ext}`;
-    const filePath = path.join(uploadsDir, filename);
-    fs.writeFileSync(filePath, buf);
+    const mime = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`;
+    saveUploadedAsset(filename, mime, buf);
 
     const photoUrl = `/uploads/${filename}`;
     db.prepare('UPDATE users SET photo_url = ? WHERE id = ?').run(photoUrl, req.user.id);
@@ -61,10 +62,7 @@ router.post('/photo', (req, res, next) => {
 router.delete('/photo', (req, res, next) => {
   try {
     const user = db.prepare('SELECT photo_url FROM users WHERE id = ?').get(req.user.id);
-    if (user?.photo_url?.startsWith('/uploads/')) {
-      const filePath = path.join(uploadsDir, path.basename(user.photo_url));
-      try { fs.unlinkSync(filePath); } catch { /* already gone */ }
-    }
+    deleteUploadedSoundFile(user?.photo_url);
     db.prepare('UPDATE users SET photo_url = NULL WHERE id = ?').run(req.user.id);
     audit(req.user.id, 'profile.photo_delete', 'user', req.user.id, {});
     const io = req.app.get('io');

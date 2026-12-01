@@ -1705,7 +1705,11 @@ function TeamSoundModal({ token, onClose }) {
               <select value={saleSound} onChange={(e) => setSaleSound(e.target.value)}>
                 <option value="">🌐 Use Floor Default ({globalSound === 'bell' ? 'Classic Bell' : globalSound})</option>
                 <option value="bell">🔔 Classic Floor Bell Chime</option>
-                <option value="applause">🎺 Triumphant Rising Victory Fanfare</option>
+                <option value="cash_register">💰 Cash Register ("Cha-Ching!")</option>
+                <option value="airhorn">📣 Stadium Airhorn Blast</option>
+                <option value="boxing_bell">🥊 Triple Boxing Bell Ring</option>
+                <option value="victory_trumpet">🎺 Royal Victory Trumpet</option>
+                <option value="applause">🎉 Triumphant Rising Victory Fanfare</option>
                 <option value="gong">🏮 Deep Resonant Floor Gong</option>
                 <option value="chime">✨ Crystal Two-Tone Chime</option>
                 <option value="soft">🎵 Soft Affirmative Melodic Chime</option>

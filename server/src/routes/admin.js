@@ -7,7 +7,7 @@ import { requireAuth } from '../auth.js';
 import { voidEvent, HttpError } from '../services/events.js';
 import { getSnapshot } from '../services/dashboard.js';
 import { cloudSync } from '../services/cloudSync.js';
-import { decodeBase64Audio, deleteUploadedSoundFile, upsertSetting } from '../utils/audio.js';
+import { decodeBase64Audio, deleteUploadedSoundFile, saveUploadedAsset, upsertSetting } from '../utils/audio.js';
 
 const router = Router();
 router.use(requireAuth(['admin']));
@@ -252,15 +252,14 @@ router.put('/settings', (req, res) => {
 router.post('/sound/upload', (req, res, next) => {
   try {
     const { audio, filename: originalName } = req.body || {};
-    const { buf, ext } = decodeBase64Audio(audio);
+    const { buf, ext, mime } = decodeBase64Audio(audio);
     const ts = Date.now();
     const filename = `winning_sound_${ts}.${ext}`;
-    const filePath = path.join(uploadsDir, filename);
 
     const prevUrl = db.prepare("SELECT value FROM settings WHERE key = 'sale_sound_url'").get()?.value;
     deleteUploadedSoundFile(prevUrl);
 
-    fs.writeFileSync(filePath, buf);
+    saveUploadedAsset(filename, mime, buf);
 
     const soundUrl = `/uploads/${filename}`;
     const displayName = originalName || `Custom ${ext.toUpperCase()} Sound`;

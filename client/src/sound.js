@@ -143,6 +143,82 @@ function playSynth(name, vol) {
       osc.start(start);
       osc.stop(start + 1.4);
     });
+  } else if (name === 'cash_register') {
+    // Crisp Cha-Ching cash register chime (two rapid metallic high bells)
+    [2217.46, 2793.83].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      const start = now + i * 0.14;
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      g.gain.setValueAtTime(0, start);
+      g.gain.linearRampToValueAtTime(0.42 * vol, start + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + 1.1);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 1.15);
+    });
+  } else if (name === 'airhorn') {
+    // Energetic stadium airhorn blast (double pulse)
+    [0, 0.28].forEach((offset, idx) => {
+      const dur = idx === 0 ? 0.22 : 0.75;
+      [349.23, 440, 523.25].forEach((freq) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        const start = now + offset;
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq, start);
+        g.gain.setValueAtTime(0, start);
+        g.gain.linearRampToValueAtTime(0.16 * vol, start + 0.02);
+        g.gain.setValueAtTime(0.16 * vol, start + dur - 0.05);
+        g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + dur + 0.02);
+      });
+    });
+  } else if (name === 'boxing_bell') {
+    // Rapid triple-ring championship boxing bell (DING-DING-DING)
+    [0, 0.18, 0.36].forEach((offset) => {
+      [1244.51, 2489.02].forEach((freq) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        const start = now + offset;
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        g.gain.setValueAtTime(0, start);
+        g.gain.linearRampToValueAtTime(0.32 * vol, start + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.0001, start + 0.65);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.7);
+      });
+    });
+  } else if (name === 'victory_trumpet') {
+    // Royal brass fanfare (C5 - E5 - G5 - C6!)
+    const notes = [
+      { f: 523.25, t: 0, d: 0.15 },
+      { f: 659.25, t: 0.14, d: 0.15 },
+      { f: 783.99, t: 0.28, d: 0.15 },
+      { f: 1046.5, t: 0.44, d: 0.9 },
+    ];
+    notes.forEach(({ f, t, d }) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      const start = now + t;
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, start);
+      g.gain.setValueAtTime(0, start);
+      g.gain.linearRampToValueAtTime(0.35 * vol, start + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + d);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + d + 0.05);
+    });
   } else {
     // Soft affirmative blip
     const osc = ctx.createOscillator();

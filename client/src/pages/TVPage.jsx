@@ -108,6 +108,7 @@ export default function TVPage() {
   const [celebration, setCelebration] = useState(null);
   const [wheelCelebration, setWheelCelebration] = useState(null);
   const [soundReady, setSoundReady] = useState(isUnlocked());
+  const buildVersionRef = useRef(null);
   const [tvSlideMode, setTvSlideMode] = useState('champion'); // 'champion' | 'arena'
   const [view, setView] = useState('today');
   const [shift, setShift] = useState({ x: 0, y: 0 });
@@ -210,6 +211,13 @@ export default function TVPage() {
     });
     s.on('disconnect', () => setOnline(false));
     s.on('snapshot', (d) => {
+      if (d.build_version) {
+        if (buildVersionRef.current && buildVersionRef.current !== d.build_version) {
+          window.location.reload();
+          return;
+        }
+        buildVersionRef.current = d.build_version;
+      }
       settingsRef.current = d.settings || {};
       setSnap(d);
       setLastUpdate(Date.now());

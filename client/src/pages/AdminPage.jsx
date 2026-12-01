@@ -1217,7 +1217,11 @@ export default function AdminPage() {
                   style={{ width: '100%', padding: '0.65rem 0.9rem', borderRadius: '0.6rem', border: '1.5px solid #cbd5e1', fontSize: '0.95rem', fontWeight: 600, background: '#ffffff', marginBottom: '0.75rem' }}
                 >
                   <option value="bell">🔔 Classic Floor Bell Chime (Rich Metallic Bell)</option>
-                  <option value="applause">🎺 Triumphant Rising Victory Fanfare (Cheer & Brass)</option>
+                  <option value="cash_register">💰 Cash Register ("Cha-Ching!")</option>
+                  <option value="airhorn">📣 Stadium Airhorn Blast</option>
+                  <option value="boxing_bell">🥊 Triple Boxing Bell Ring</option>
+                  <option value="victory_trumpet">🎺 Royal Victory Trumpet</option>
+                  <option value="applause">🎉 Triumphant Rising Victory Fanfare (Cheer & Brass)</option>
                   <option value="gong">🏮 Deep Resonant Floor Gong (Dramatic Impact)</option>
                   <option value="chime">✨ Crystal Two-Tone Chime (Clean & Sparkling)</option>
                   <option value="soft">🎵 Soft Affirmative Melodic Chime (Gentle & Smooth)</option>

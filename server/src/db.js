@@ -128,6 +128,13 @@ CREATE TABLE IF NOT EXISTS user_logins (
 );
 CREATE INDEX IF NOT EXISTS idx_user_logins ON user_logins (user_id, login_date);
 
+CREATE TABLE IF NOT EXISTS uploaded_assets (
+  filename TEXT PRIMARY KEY,
+  mime TEXT NOT NULL,
+  data_base64 TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 `);
 
 try { db.exec('ALTER TABLE users ADD COLUMN birthday TEXT'); } catch {}

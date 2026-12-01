@@ -4,7 +4,17 @@ import { db, uploadsDir } from '../db.js';
 import { HttpError } from '../services/events.js';
 import { cloudSync } from '../services/cloudSync.js';
 
-export const ALLOWED_BUILTIN_SOUNDS = ['bell', 'applause', 'gong', 'chime', 'soft'];
+export const ALLOWED_BUILTIN_SOUNDS = [
+  'bell',
+  'applause',
+  'gong',
+  'chime',
+  'soft',
+  'cash_register',
+  'airhorn',
+  'boxing_bell',
+  'victory_trumpet',
+];
 
 /**
  * Strips audio data-url prefix and returns validated Buffer and file extension.
@@ -34,15 +44,49 @@ export function decodeBase64Audio(dataUrl) {
 }
 
 /**
- * Safely deletes a previously uploaded sound file in uploadsDir.
+ * Saves an uploaded file (audio or image) to disk AND persists it in uploaded_assets + CloudSync
+ * so it survives ephemeral container restarts/deploys.
+ */
+export function saveUploadedAsset(filename, mime, buf) {
+  const filePath = path.join(uploadsDir, filename);
+  fs.writeFileSync(filePath, buf);
+
+  const dataBase64 = buf.toString('base64');
+  const updatedAt = new Date().toISOString();
+  try {
+    db.prepare(
+      `INSERT INTO uploaded_assets (filename, mime, data_base64, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(filename) DO UPDATE SET mime = excluded.mime, data_base64 = excluded.data_base64, updated_at = excluded.updated_at`
+    ).run(filename, mime, dataBase64, updatedAt);
+    cloudSync.queueMutation('uploaded_assets', 'UPSERT', {
+      filename,
+      mime,
+      data_base64: dataBase64,
+      updated_at: updatedAt,
+    });
+  } catch {
+    // Keep disk write even if DB asset cache fails
+  }
+}
+
+/**
+ * Safely deletes a previously uploaded file in uploadsDir, uploaded_assets, and CloudSync.
  */
 export function deleteUploadedSoundFile(soundUrl) {
   if (soundUrl && typeof soundUrl === 'string' && soundUrl.startsWith('/uploads/')) {
-    const filePath = path.join(uploadsDir, path.basename(soundUrl));
+    const filename = path.basename(soundUrl);
+    const filePath = path.join(uploadsDir, filename);
     try {
       if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
     } catch {
       // Ignore cleanup errors
+    }
+    try {
+      db.prepare('DELETE FROM uploaded_assets WHERE filename = ?').run(filename);
+      cloudSync.queueMutation('uploaded_assets', 'DELETE', { filename });
+    } catch {
+      // Ignore
     }
   }
 }
