@@ -22,11 +22,48 @@ const refresh = (req) => {
   setImmediate(() => cloudSync.reconcileHighWaterMark().catch(() => {}));
 };
 
+function getTlProgramIds(tlId) {
+  const rows = db.prepare(`
+    SELECT DISTINCT program_id FROM users
+    WHERE active = 1 AND program_id IS NOT NULL AND (tl_id = ? OR id = ?)
+  `).all(tlId, tlId);
+  return rows.map((r) => r.program_id);
+}
+
+function assertTlOwnsProgram(req, programId) {
+  if (req.user.role !== 'tl') return true;
+  return getTlProgramIds(req.user.id).includes(Number(programId));
+}
+
+function queueBatchSync(batchId) {
+  try {
+    const row = db.prepare('SELECT * FROM batches WHERE id = ?').get(batchId);
+    if (row) cloudSync.queueMutation('batches', 'UPSERT', row);
+  } catch {
+    // CloudSync optional
+  }
+}
+
 /**
  * GET /api/tl/programs
- * List active programs with active batch and target for assignment and management
+ * List active programs (scoped to TL's own programs for TLs, or all for Admin)
  */
 router.get('/programs', (req, res) => {
+  if (req.user.role === 'tl') {
+    const progIds = getTlProgramIds(req.user.id);
+    if (progIds.length === 0) return res.json([]);
+    const placeholders = progIds.map(() => '?').join(',');
+    const rows = db.prepare(`
+      SELECT p.id, p.name, p.daily_target,
+             b.id AS batch_id, b.name AS batch_name, b.target AS batch_target, b.active AS batch_active
+      FROM programs p
+      LEFT JOIN batches b ON b.program_id = p.id AND b.active = 1
+      WHERE p.active = 1 AND p.id IN (${placeholders})
+      ORDER BY p.name
+    `).all(...progIds);
+    return res.json(rows);
+  }
+
   const rows = db.prepare(`
     SELECT p.id, p.name, p.daily_target,
            b.id AS batch_id, b.name AS batch_name, b.target AS batch_target, b.active AS batch_active
@@ -40,25 +77,35 @@ router.get('/programs', (req, res) => {
 
 /**
  * GET /api/tl/batches
- * List batches across programs with sales count
+ * List batches (scoped to TL's own programs for TLs, or all for Admin)
  */
 router.get('/batches', (req, res) => {
+  let where = '';
+  let params = [];
+  if (req.user.role === 'tl') {
+    const progIds = getTlProgramIds(req.user.id);
+    if (progIds.length === 0) return res.json([]);
+    where = `WHERE b.program_id IN (${progIds.map(() => '?').join(',')})`;
+    params = progIds;
+  }
+
   const rows = db.prepare(`
     SELECT b.id, b.name, b.program_id, b.target, b.active, b.start_date, b.end_date, b.created_at,
            p.name AS program_name,
            (SELECT COUNT(*) FROM events e JOIN statuses s ON s.id = e.status_id
             WHERE e.program_id = b.program_id AND e.voided = 0 AND s.is_sale = 1
-              AND (e.batch_id = b.id OR e.created_at >= b.start_date)) AS sales
+              AND (e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))) AS sales
     FROM batches b
     JOIN programs p ON p.id = b.program_id
+    ${where}
     ORDER BY b.active DESC, p.name ASC, b.id DESC
-  `).all();
+  `).all(...params);
   res.json(rows);
 });
 
 /**
  * POST /api/tl/batches
- * Create a new batch for a program and set as active
+ * Create a new batch for a program and set as active (resets live team counters for fresh leads)
  */
 router.post('/batches', (req, res) => {
   const { program_id, name, target, set_active = true } = req.body || {};
@@ -69,6 +116,10 @@ router.post('/batches', (req, res) => {
     return res.status(400).json({ error: 'Target must be a non-negative number.' });
   }
 
+  if (!assertTlOwnsProgram(req, program_id)) {
+    return res.status(403).json({ error: 'You can only create batches for your own team programs.' });
+  }
+
   const prog = db.prepare('SELECT id, name FROM programs WHERE id = ?').get(program_id);
   if (!prog) return res.status(404).json({ error: 'Program not found.' });
 
@@ -76,7 +127,8 @@ router.post('/batches', (req, res) => {
   const nowIso = new Date().toISOString();
 
   if (set_active) {
-    db.prepare('UPDATE batches SET active = 0 WHERE program_id = ?').run(program_id);
+    db.prepare('UPDATE batches SET active = 0, end_date = COALESCE(end_date, ?) WHERE program_id = ? AND active = 1')
+      .run(today, program_id);
     db.prepare('UPDATE programs SET daily_target = ? WHERE id = ?').run(batchTarget, program_id);
   }
 
@@ -85,7 +137,10 @@ router.post('/batches', (req, res) => {
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `).run(name.trim(), program_id, batchTarget, set_active ? 1 : 0, today, req.user.id, nowIso);
 
-  audit(req.user.id, 'batch.create', 'batch', r.lastInsertRowid, {
+  const newBatchId = Number(r.lastInsertRowid);
+  queueBatchSync(newBatchId);
+
+  audit(req.user.id, 'batch.create', 'batch', newBatchId, {
     program: prog.name,
     name: name.trim(),
     target: batchTarget,
@@ -96,8 +151,8 @@ router.post('/batches', (req, res) => {
 
   res.status(201).json({
     ok: true,
-    batch_id: Number(r.lastInsertRowid),
-    message: `Batch "${name.trim()}" for ${prog.name} created successfully with target of ${batchTarget} sales.`,
+    batch_id: newBatchId,
+    message: `Batch "${name.trim()}" for ${prog.name} created with target ${batchTarget}. Live team data reset for the new batch!`,
   });
 });
 
@@ -112,12 +167,18 @@ router.put('/batches/:id', (req, res) => {
   const b = db.prepare('SELECT * FROM batches WHERE id = ?').get(batchId);
   if (!b) return res.status(404).json({ error: 'Batch not found.' });
 
+  if (!assertTlOwnsProgram(req, b.program_id)) {
+    return res.status(403).json({ error: 'You can only update batches for your own team programs.' });
+  }
+
   const newTarget = target !== undefined ? Number(target) : b.target;
   const newName = name !== undefined ? name.trim() : b.name;
   const newActive = active !== undefined ? (active ? 1 : 0) : b.active;
+  const today = businessDate();
 
   if (newActive === 1 && b.active !== 1) {
-    db.prepare('UPDATE batches SET active = 0 WHERE program_id = ?').run(b.program_id);
+    db.prepare('UPDATE batches SET active = 0, end_date = COALESCE(end_date, ?) WHERE program_id = ? AND active = 1')
+      .run(today, b.program_id);
   }
 
   db.prepare(`
@@ -130,6 +191,7 @@ router.put('/batches/:id', (req, res) => {
     db.prepare('UPDATE programs SET daily_target = ? WHERE id = ?').run(newTarget, b.program_id);
   }
 
+  queueBatchSync(batchId);
   audit(req.user.id, 'batch.update', 'batch', batchId, { target: newTarget, name: newName, active: newActive });
   refresh(req);
 
@@ -151,6 +213,10 @@ router.post('/programs/:id/batch-target', (req, res) => {
     return res.status(400).json({ error: 'Target must be a valid number.' });
   }
 
+  if (!assertTlOwnsProgram(req, progId)) {
+    return res.status(403).json({ error: 'You can only update targets for your own team programs.' });
+  }
+
   const prog = db.prepare('SELECT id, name FROM programs WHERE id = ?').get(progId);
   if (!prog) return res.status(404).json({ error: 'Program not found.' });
 
@@ -161,12 +227,14 @@ router.post('/programs/:id/batch-target', (req, res) => {
   if (activeBatch) {
     db.prepare('UPDATE batches SET target = ?, name = COALESCE(?, name) WHERE id = ?')
       .run(newTarget, batch_name ? batch_name.trim() : null, activeBatch.id);
+    queueBatchSync(activeBatch.id);
   } else {
     const r = db.prepare(`
       INSERT INTO batches (name, program_id, target, active, start_date, created_by, created_at)
       VALUES (?, ?, ?, 1, ?, ?, ?)
     `).run(batch_name ? batch_name.trim() : 'Batch 1', progId, newTarget, today, req.user.id, nowIso);
     activeBatch = { id: Number(r.lastInsertRowid), name: batch_name || 'Batch 1' };
+    queueBatchSync(activeBatch.id);
   }
 
   db.prepare('UPDATE programs SET daily_target = ? WHERE id = ?').run(newTarget, progId);
@@ -198,6 +266,7 @@ router.get('/counselors', (req, res) => {
     SELECT u.id, u.name, u.employee_code, u.role, u.photo_url, u.program_id, u.tl_id, u.active,
            p.name AS program_name, p.daily_target,
            tl.name AS tl_name,
+           b.id AS active_batch_id, b.name AS active_batch_name,
            COUNT(DISTINCT CASE WHEN e.business_date = ? THEN e.id END) AS updates_today,
            COALESCE(SUM(CASE WHEN e.business_date = ? AND s.code = 'sale_closed' THEN 1 ELSE 0 END), 0) AS sales_today,
            COALESCE(SUM(CASE WHEN e.business_date = ? AND s.code = 'l1_selected' THEN 1 ELSE 0 END), 0) AS l1_today,
@@ -208,7 +277,9 @@ router.get('/counselors', (req, res) => {
     FROM users u
     LEFT JOIN programs p ON p.id = u.program_id
     LEFT JOIN users tl ON tl.id = u.tl_id
+    LEFT JOIN batches b ON b.program_id = u.program_id AND b.active = 1
     LEFT JOIN events e ON e.telecaller_id = u.id AND e.business_date BETWEEN ? AND ? AND e.voided = 0
+      AND (b.id IS NULL OR e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))
     LEFT JOIN statuses s ON s.id = e.status_id
     WHERE u.role = 'telecaller' AND u.active = 1 ${where}
     GROUP BY u.id
@@ -260,6 +331,9 @@ router.post('/counselors', (req, res) => {
 
   const tlId = req.user.role === 'tl' ? req.user.id : (Number(req.body.tl_id) || req.user.id);
   const progId = program_id ? Number(program_id) : (req.user.program_id || null);
+  if (progId && !assertTlOwnsProgram(req, progId)) {
+    return res.status(403).json({ error: 'You can only assign counselors to your own team programs.' });
+  }
   const pinToHash = String(pin || '111111').trim();
   const pinHash = bcrypt.hashSync(pinToHash, 10);
 
@@ -306,7 +380,12 @@ router.patch('/counselors/:id', (req, res) => {
     if (clash) return res.status(409).json({ error: `Employee code ${code} is already taken.` });
     sets.push('employee_code = ?'); vals.push(code);
   }
-  if (program_id !== undefined) { sets.push('program_id = ?'); vals.push(program_id ? Number(program_id) : null); }
+  if (program_id !== undefined) {
+    if (program_id && !assertTlOwnsProgram(req, program_id)) {
+      return res.status(403).json({ error: 'You can only assign counselors to your own team programs.' });
+    }
+    sets.push('program_id = ?'); vals.push(program_id ? Number(program_id) : null);
+  }
   if (photo_url !== undefined) { sets.push('photo_url = ?'); vals.push(photo_url || null); }
   if (active !== undefined) { sets.push('active = ?'); vals.push(active ? 1 : 0); }
   if (pin) {
@@ -502,7 +581,9 @@ router.get('/reports/summary', (req, res) => {
       SELECT e.telecaller_id, s.code, COUNT(*) AS count
       FROM events e
       JOIN statuses s ON s.id = e.status_id
+      LEFT JOIN batches b ON b.program_id = e.program_id AND b.active = 1
       WHERE e.telecaller_id IN ${inClause} AND e.business_date = ? AND e.voided = 0
+        AND (b.id IS NULL OR e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))
       GROUP BY e.telecaller_id, s.code
     `).all(today);
 
@@ -511,7 +592,9 @@ router.get('/reports/summary', (req, res) => {
              COUNT(*) AS count
       FROM events e
       JOIN statuses s ON s.id = e.status_id
+      LEFT JOIN batches b ON b.program_id = e.program_id AND b.active = 1
       WHERE e.telecaller_id IN ${inClause} AND e.business_date = ? AND e.voided = 0 AND s.is_sale = 1
+        AND (b.id IS NULL OR e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))
       GROUP BY hr
     `).all(today);
   }

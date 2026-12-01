@@ -168,7 +168,7 @@ export function calculateTlArena(today, customDb = db) {
   `).all();
 
   const activeBatches = customDb.prepare(`
-    SELECT id, program_id, name, target, start_date
+    SELECT id, program_id, name, target, start_date, created_at
     FROM batches
     WHERE active = 1
   `).all();
@@ -184,12 +184,7 @@ export function calculateTlArena(today, customDb = db) {
 
     const progIds = [...new Set(counselors.map((c) => c.program_id).filter(Boolean))];
 
-    const todaySales = customDb.prepare(`
-      SELECT COUNT(*) as n FROM events e
-      JOIN statuses s ON s.id = e.status_id
-      WHERE e.tl_id = ? AND e.business_date = ? AND e.voided = 0 AND s.is_sale = 1
-    `).get(tl.id, today)?.n || 0;
-
+    let todaySales = 0;
     let batchSales = 0;
     let batchTarget = 0;
 
@@ -200,13 +195,22 @@ export function calculateTlArena(today, customDb = db) {
       batchTarget += target;
 
       if (b?.id) {
+        const cutoff = b.created_at || b.start_date || '2000-01-01';
         const bs = customDb.prepare(`
           SELECT COUNT(*) as n FROM events e
           JOIN statuses s ON s.id = e.status_id
           WHERE e.program_id = ? AND e.voided = 0 AND s.is_sale = 1
-            AND (e.batch_id = ? OR e.created_at >= ?)
-        `).get(pid, b.id, b.start_date || '2000-01-01')?.n || 0;
+            AND (e.batch_id = ? OR (e.batch_id IS NULL AND e.created_at >= ?))
+        `).get(pid, b.id, cutoff)?.n || 0;
         batchSales += bs;
+
+        const ts = customDb.prepare(`
+          SELECT COUNT(*) as n FROM events e
+          JOIN statuses s ON s.id = e.status_id
+          WHERE e.program_id = ? AND e.business_date = ? AND e.voided = 0 AND s.is_sale = 1
+            AND (e.batch_id = ? OR (e.batch_id IS NULL AND e.created_at >= ?))
+        `).get(pid, today, b.id, cutoff)?.n || 0;
+        todaySales += ts;
       } else {
         const bs = customDb.prepare(`
           SELECT COUNT(*) as n FROM events e
@@ -214,6 +218,7 @@ export function calculateTlArena(today, customDb = db) {
           WHERE e.program_id = ? AND e.business_date = ? AND e.voided = 0 AND s.is_sale = 1
         `).get(pid, today)?.n || 0;
         batchSales += bs;
+        todaySales += bs;
       }
     }
 
@@ -436,7 +441,7 @@ export function getSnapshot() {
 
   // Active batches per program
   const activeBatches = db.prepare(`
-    SELECT id, program_id, name, target, start_date
+    SELECT id, program_id, name, target, start_date, created_at
     FROM batches
     WHERE active = 1
   `).all();
@@ -449,6 +454,7 @@ export function getSnapshot() {
     const batchName = activeBatch?.name || 'Batch 1';
     const batchTarget = activeBatch?.target || (p.daily_target > 0 ? p.daily_target * 5 : 50);
     const batchId = activeBatch?.id || null;
+    const batchCutoff = activeBatch?.created_at || activeBatch?.start_date || '2000-01-01';
 
     let batchSales = 0;
     if (batchId) {
@@ -456,8 +462,8 @@ export function getSnapshot() {
         SELECT COUNT(*) AS n FROM events e
         JOIN statuses s ON s.id = e.status_id
         WHERE e.program_id = ? AND e.voided = 0 AND s.is_sale = 1
-          AND (e.batch_id = ? OR e.created_at >= ?)
-      `).get(p.id, batchId, activeBatch.start_date || '2000-01-01');
+          AND (e.batch_id = ? OR (e.batch_id IS NULL AND e.created_at >= ?))
+      `).get(p.id, batchId, batchCutoff);
       batchSales = bRow?.n || 0;
     } else {
       batchSales = todaySales;
@@ -468,6 +474,7 @@ export function getSnapshot() {
     return {
       ...p,
       batch_id: batchId,
+      batch_cutoff: batchCutoff,
       batch_name: batchName,
       batch_target: batchTarget,
       batch_sales: batchSales,
@@ -482,8 +489,12 @@ export function getSnapshot() {
     };
   }).sort((a, b) => b.batch_sales - a.batch_sales || b.today_sales - a.today_sales);
 
-  // Program-wise champions: rank counselors in each program for 30s TV rotation
+  // Program-wise champions: rank counselors in each program for 30s TV rotation (scoped to active batch)
   const programChampions = programRows.map((p) => {
+    const batchFilter = p.batch_id
+      ? 'AND (e.batch_id = ? OR (e.batch_id IS NULL AND e.created_at >= ?))'
+      : '';
+    const champParams = p.batch_id ? [p.id, p.batch_id, p.batch_cutoff] : [p.id];
     const callers = db.prepare(`
       SELECT u.id, u.name, u.photo_url, u.employee_code, p.name AS program,
              SUM(CASE WHEN s.is_sale = 1 THEN 1 ELSE 0 END) AS sales,
@@ -492,12 +503,12 @@ export function getSnapshot() {
       JOIN users u ON u.id = e.telecaller_id
       JOIN programs p ON p.id = e.program_id
       JOIN statuses s ON s.id = e.status_id
-      WHERE e.program_id = ? AND e.voided = 0
+      WHERE e.program_id = ? AND e.voided = 0 ${batchFilter}
       GROUP BY u.id
       HAVING sales > 0
       ORDER BY sales DESC, updates ASC
       LIMIT 8
-    `).all(p.id).map((r) => ({ ...r, conversion: Math.round((r.sales / (r.updates || 1)) * 100) }));
+    `).all(...champParams).map((r) => ({ ...r, conversion: Math.round((r.sales / (r.updates || 1)) * 100) }));
 
     return {
       program_id: p.id,

@@ -143,9 +143,69 @@ test('Team Leader & Advanced Counselor Features', async (t) => {
     .set('Authorization', `Bearer ${tlToken}`)
     .expect(200);
 
-  // Cleanup test counselor
+  // 10. TL Program Scoping & New Batch Data Reset
+  const tlProgs = await request(app)
+    .get('/api/tl/programs')
+    .set('Authorization', `Bearer ${tlToken}`)
+    .expect(200);
+  const tlProgIds = tlProgs.body.map((p) => p.id);
+  assert.ok(tlProgIds.includes(tlUser.program_id));
+
+  // Pick a program NOT belonging to TL001
+  const otherProg = db.prepare(`
+    SELECT id FROM programs WHERE active = 1 AND id NOT IN (${tlProgIds.join(',')}) LIMIT 1
+  `).get();
+  if (otherProg) {
+    const tlBatches = await request(app)
+      .get('/api/tl/batches')
+      .set('Authorization', `Bearer ${tlToken}`)
+      .expect(200);
+    assert.ok(!tlBatches.body.some((b) => b.program_id === otherProg.id), 'TL should not see other TL batches');
+
+    await request(app)
+      .post('/api/tl/batches')
+      .set('Authorization', `Bearer ${tlToken}`)
+      .send({ program_id: otherProg.id, name: 'Unauthorized Batch', target: 10 })
+      .expect(403);
+
+    await request(app)
+      .post(`/api/tl/programs/${otherProg.id}/batch-target`)
+      .set('Authorization', `Bearer ${tlToken}`)
+      .send({ target: 99 })
+      .expect(403);
+  }
+
+  // Verify counselor currently has >= 1 sale in current batch
+  const beforeReset = await request(app)
+    .get('/api/tl/counselors')
+    .set('Authorization', `Bearer ${tlToken}`)
+    .expect(200);
+  const testTcBefore = beforeReset.body.find((c) => c.id === newCounselorId);
+  assert.ok(testTcBefore.sales_today >= 1, 'Counselor should have sale before new batch');
+
+  // Create a new active batch for TL001's program -> live TL counters must reset to 0
+  const prevActiveBatch = db.prepare('SELECT id FROM batches WHERE program_id = ? AND active = 1').get(tlUser.program_id);
+  const newBatchRes = await request(app)
+    .post('/api/tl/batches')
+    .set('Authorization', `Bearer ${tlToken}`)
+    .send({ program_id: tlUser.program_id, name: 'Fresh Reset Batch', target: 40, set_active: true })
+    .expect(201);
+
+  const afterReset = await request(app)
+    .get('/api/tl/counselors')
+    .set('Authorization', `Bearer ${tlToken}`)
+    .expect(200);
+  const testTcAfter = afterReset.body.find((c) => c.id === newCounselorId);
+  assert.equal(testTcAfter.sales_today, 0, 'Counselor sales_today must reset to 0 on new batch');
+  assert.equal(testTcAfter.updates_today, 0, 'Counselor updates_today must reset to 0 on new batch');
+
+  // Restore previous active batch and cleanup test batch/counselor
   db.prepare('DELETE FROM events WHERE telecaller_id = ?').run(newCounselorId);
   db.prepare('DELETE FROM daily_adjustments WHERE telecaller_id = ?').run(newCounselorId);
+  db.prepare('DELETE FROM batches WHERE id = ?').run(newBatchRes.body.batch_id);
+  if (prevActiveBatch) {
+    db.prepare('UPDATE batches SET active = 1, end_date = NULL WHERE id = ?').run(prevActiveBatch.id);
+  }
   db.prepare('DELETE FROM users WHERE id = ?').run(newCounselorId);
 });
 

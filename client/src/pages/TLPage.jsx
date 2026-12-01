@@ -907,7 +907,7 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
 
         <div className="tl-batch-modal-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '0.8rem 0', gap: '0.6rem' }}>
           <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
-            Configure batch-wise targets for each program and create new cohorts. Changes reflect live on 108" TV immediately.
+            Manage batches &amp; targets for your team&apos;s programs. Creating a new active batch starts fresh leads &amp; resets live team counters to 0.
           </p>
           <button
             type="button"
@@ -970,7 +970,7 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
                   checked={setActive}
                   onChange={(e) => setSetActive(e.target.checked)}
                 />
-                <span>Set as current active batch for this program</span>
+                <span>Set as current active batch (resets live team data for fresh leads)</span>
               </label>
               <div style={{ display: 'flex', gap: '0.5rem' }}>
                 <button type="button" className="btn-secondary" onClick={() => setShowCreate(false)}>Cancel</button>

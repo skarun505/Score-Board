@@ -24,15 +24,16 @@ function detectMilestone(programId) {
   const today = businessDate();
   const orgSales = countSales(today);
   const prog = db.prepare('SELECT * FROM programs WHERE id = ?').get(programId);
-  const activeBatch = db.prepare('SELECT id, name, target, start_date FROM batches WHERE program_id = ? AND active = 1').get(programId);
+  const activeBatch = db.prepare('SELECT id, name, target, start_date, created_at FROM batches WHERE program_id = ? AND active = 1').get(programId);
   const target = activeBatch?.target ?? prog?.daily_target ?? 0;
 
   let batchSales = 0;
   if (activeBatch) {
     const r = db.prepare(`
       SELECT COUNT(*) AS n FROM events e JOIN statuses s ON s.id = e.status_id
-      WHERE e.program_id = ? AND e.voided = 0 AND s.is_sale = 1 AND (e.batch_id = ? OR e.created_at >= ?)
-    `).get(programId, activeBatch.id, activeBatch.start_date || '2000-01-01');
+      WHERE e.program_id = ? AND e.voided = 0 AND s.is_sale = 1
+        AND (e.batch_id = ? OR (e.batch_id IS NULL AND e.created_at >= ?))
+    `).get(programId, activeBatch.id, activeBatch.created_at || activeBatch.start_date || '2000-01-01');
     batchSales = r?.n || 0;
   } else {
     batchSales = countSales(today, programId);
