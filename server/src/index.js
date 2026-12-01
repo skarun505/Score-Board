@@ -35,7 +35,7 @@ app.set('io', io);
 
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(cors({ origin: origins }));
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '12mb' }));
 
 /* Socket auth: TV key or JWT */
 io.use((socket, next) => {

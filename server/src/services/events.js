@@ -53,7 +53,7 @@ export function getEventView(id) {
     SELECT e.id, e.created_at,
            u.id AS tc_id, u.name AS tc_name, u.photo_url,
            p.id AS program_id, p.name AS program_name,
-           tl.name AS tl_name,
+           tl.id AS tl_id, tl.name AS tl_name,
            s.code, s.label, s.is_sale, s.sound, s.color
     FROM events e
     JOIN users u ON u.id = e.telecaller_id
@@ -61,12 +61,17 @@ export function getEventView(id) {
     JOIN programs p ON p.id = e.program_id
     JOIN statuses s ON s.id = e.status_id
     WHERE e.id = ?`).get(id);
+  const tlSoundRow = db.prepare('SELECT value FROM settings WHERE key = ?').get(`tl_sale_sound_${r.tl_id}`);
+  const globalSoundRow = db.prepare('SELECT value FROM settings WHERE key = ?').get('sale_sound');
+  const effectiveSaleSound = (tlSoundRow?.value && tlSoundRow.value.trim())
+    ? tlSoundRow.value.trim()
+    : ((globalSoundRow?.value && globalSoundRow.value.trim()) ? globalSoundRow.value.trim() : 'bell');
   return {
     id: r.id,
     created_at: r.created_at,
     telecaller: { id: r.tc_id, name: r.tc_name, photo_url: r.photo_url },
     program: { id: r.program_id, name: r.program_name },
-    tl: { name: r.tl_name },
+    tl: { id: r.tl_id, name: r.tl_name, sale_sound: effectiveSaleSound },
     status: { code: r.code, label: r.label, is_sale: !!r.is_sale, sound: r.sound, color: r.color },
   };
 }

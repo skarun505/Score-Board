@@ -105,6 +105,44 @@ test('Team Leader & Advanced Counselor Features', async (t) => {
     .send({ current_pin: '222222', new_pin: '111111' })
     .expect(200);
 
+  // 9. TL-based sales closure sound system
+  const soundGet = await request(app)
+    .get('/api/tl/sound')
+    .set('Authorization', `Bearer ${tlToken}`)
+    .expect(200);
+  assert.ok(soundGet.body.tl_id);
+
+  // Set built-in sound for this TL
+  await request(app)
+    .put('/api/tl/sound')
+    .set('Authorization', `Bearer ${tlToken}`)
+    .send({ sale_sound: 'gong' })
+    .expect(200);
+
+  // Verify event creation returns TL's chosen winning sound
+  const evRes = await request(app)
+    .post('/api/events')
+    .set('Authorization', `Bearer ${tlToken}`)
+    .send({ telecaller_id: newCounselorId, status_code: 'sale_closed', confirm_duplicate: true })
+    .expect(201);
+  assert.equal(evRes.body.event.tl.sale_sound, 'gong');
+
+  // Upload custom MP3 audio for this TL
+  const fakeMp3 = 'data:audio/mpeg;base64,' + Buffer.from('ID3-test-audio').toString('base64');
+  const upRes = await request(app)
+    .post('/api/tl/sound/upload')
+    .set('Authorization', `Bearer ${tlToken}`)
+    .send({ audio: fakeMp3, filename: 'tanmay_win.mp3' })
+    .expect(200);
+  assert.ok(upRes.body.sound_url.startsWith('/uploads/tl_sound_'));
+  assert.equal(upRes.body.sound_name, 'tanmay_win.mp3');
+
+  // Reset custom audio back to floor default
+  await request(app)
+    .delete('/api/tl/sound/custom')
+    .set('Authorization', `Bearer ${tlToken}`)
+    .expect(200);
+
   // Cleanup test counselor
   db.prepare('DELETE FROM events WHERE telecaller_id = ?').run(newCounselorId);
   db.prepare('DELETE FROM daily_adjustments WHERE telecaller_id = ?').run(newCounselorId);

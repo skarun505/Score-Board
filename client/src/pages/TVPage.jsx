@@ -179,7 +179,10 @@ export default function TVPage() {
       const batch = queue.current.splice(0);
       const milestone = batch.find((e) => e.milestone)?.milestone || null;
       setCelebration({ batch, milestone });
-      const winningSound = settingsRef.current.sale_sound || 'bell';
+      const lastEvent = batch[batch.length - 1];
+      const tlId = lastEvent?.tl?.id;
+      const tlSound = tlId ? settingsRef.current[`tl_sale_sound_${tlId}`] : null;
+      const winningSound = tlSound || lastEvent?.tl?.sale_sound || settingsRef.current.sale_sound || 'bell';
       play(milestone ? (milestone.type === 'target_hit' ? 'applause' : 'gong') : winningSound, settingsRef.current);
       fireConfetti(batch.length > 1 || !!milestone);
       await sleep(milestone ? 7500 : 4500);

@@ -1,9 +1,17 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
-import { db, businessDate, audit } from '../db.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { db, businessDate, audit, uploadsDir } from '../db.js';
 import { requireAuth } from '../auth.js';
 import { getSnapshot } from '../services/dashboard.js';
 import { cloudSync } from '../services/cloudSync.js';
+import {
+  ALLOWED_BUILTIN_SOUNDS,
+  decodeBase64Audio,
+  deleteUploadedSoundFile,
+  upsertSetting,
+} from '../utils/audio.js';
 
 const router = Router();
 router.use(requireAuth(['tl', 'admin']));
@@ -628,6 +636,145 @@ router.get('/reports/export.csv', (req, res) => {
   res.setHeader('Content-Type', 'text/csv');
   res.setHeader('Content-Disposition', `attachment; filename="team_sales_${from}_to_${to}.csv"`);
   res.send(`${header}\n${body}`);
+});
+
+/* ---------- Team Leader Based Sales Closure Sound System ---------- */
+
+function resolveTargetTl(req) {
+  if (req.user.role === 'tl') {
+    return { id: req.user.id, name: req.user.name };
+  }
+  const requestedId = Number(req.query?.tl_id || req.body?.tl_id);
+  if (requestedId) {
+    const tl = db.prepare("SELECT id, name FROM users WHERE id = ? AND role = 'tl' AND active = 1").get(requestedId);
+    if (tl) return tl;
+  }
+  const firstTl = db.prepare("SELECT id, name FROM users WHERE role = 'tl' AND active = 1 ORDER BY id LIMIT 1").get();
+  return firstTl || { id: req.user.id, name: req.user.name };
+}
+
+function getTlSoundConfig(tlId) {
+  const getSetting = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? '';
+  return {
+    sale_sound: getSetting(`tl_sale_sound_${tlId}`),
+    sale_sound_url: getSetting(`tl_sale_sound_url_${tlId}`),
+    sale_sound_name: getSetting(`tl_sale_sound_name_${tlId}`),
+    global_sale_sound: getSetting('sale_sound') || 'bell',
+  };
+}
+
+/**
+ * GET /api/tl/sound
+ * Get the current TL's sales closure sound configuration
+ */
+router.get('/sound', (req, res) => {
+  const targetTl = resolveTargetTl(req);
+  const config = getTlSoundConfig(targetTl.id);
+  const tls = req.user.role === 'admin'
+    ? db.prepare("SELECT id, name, employee_code FROM users WHERE role = 'tl' AND active = 1 ORDER BY name").all()
+    : undefined;
+  res.json({
+    tl_id: targetTl.id,
+    tl_name: targetTl.name,
+    ...config,
+    ...(tls ? { tls } : {}),
+  });
+});
+
+/**
+ * PUT /api/tl/sound
+ * Select a built-in sound, custom uploaded sound, or floor default ('') for this TL's team
+ */
+router.put('/sound', (req, res) => {
+  const targetTl = resolveTargetTl(req);
+  const { sale_sound = '' } = req.body || {};
+  const val = String(sale_sound).trim();
+  const currentUrl = db.prepare('SELECT value FROM settings WHERE key = ?').get(`tl_sale_sound_url_${targetTl.id}`)?.value;
+
+  if (val !== '' && !ALLOWED_BUILTIN_SOUNDS.includes(val) && val !== currentUrl) {
+    return res.status(400).json({ error: 'Invalid sound selection.' });
+  }
+
+  upsertSetting(`tl_sale_sound_${targetTl.id}`, val);
+  audit(req.user.id, 'tl.update_sound', 'user', targetTl.id, { tl_name: targetTl.name, sale_sound: val || 'global_default' });
+  refresh(req);
+
+  res.json({
+    ok: true,
+    tl_id: targetTl.id,
+    tl_name: targetTl.name,
+    ...getTlSoundConfig(targetTl.id),
+  });
+});
+
+/**
+ * POST /api/tl/sound/upload
+ * Upload custom MP3/WAV/OGG/M4A/AAC winning sound for this TL's team
+ */
+router.post('/sound/upload', (req, res, next) => {
+  try {
+    const targetTl = resolveTargetTl(req);
+    const { audio, filename: originalName } = req.body || {};
+    const { buf, ext } = decodeBase64Audio(audio);
+
+    const prevUrl = db.prepare('SELECT value FROM settings WHERE key = ?').get(`tl_sale_sound_url_${targetTl.id}`)?.value;
+    deleteUploadedSoundFile(prevUrl);
+
+    const ts = Date.now();
+    const filename = `tl_sound_${targetTl.id}_${ts}.${ext}`;
+    const filePath = path.join(uploadsDir, filename);
+    fs.writeFileSync(filePath, buf);
+
+    const soundUrl = `/uploads/${filename}`;
+    const displayName = originalName || `Custom ${ext.toUpperCase()} Sound`;
+
+    upsertSetting(`tl_sale_sound_${targetTl.id}`, soundUrl);
+    upsertSetting(`tl_sale_sound_url_${targetTl.id}`, soundUrl);
+    upsertSetting(`tl_sale_sound_name_${targetTl.id}`, displayName);
+
+    audit(req.user.id, 'tl.upload_sound', 'user', targetTl.id, { tl_name: targetTl.name, filename, displayName });
+    refresh(req);
+
+    res.json({
+      ok: true,
+      tl_id: targetTl.id,
+      tl_name: targetTl.name,
+      sound_url: soundUrl,
+      sound_name: displayName,
+      ...getTlSoundConfig(targetTl.id),
+    });
+  } catch (e) {
+    next(e);
+  }
+});
+
+/**
+ * DELETE /api/tl/sound/custom
+ * Remove custom uploaded audio for this TL's team and revert to floor default
+ */
+router.delete('/sound/custom', (req, res, next) => {
+  try {
+    const targetTl = resolveTargetTl(req);
+    const currentUrl = db.prepare('SELECT value FROM settings WHERE key = ?').get(`tl_sale_sound_url_${targetTl.id}`)?.value;
+    deleteUploadedSoundFile(currentUrl);
+
+    upsertSetting(`tl_sale_sound_${targetTl.id}`, '');
+    upsertSetting(`tl_sale_sound_url_${targetTl.id}`, '');
+    upsertSetting(`tl_sale_sound_name_${targetTl.id}`, '');
+
+    audit(req.user.id, 'tl.reset_sound', 'user', targetTl.id, { tl_name: targetTl.name });
+    refresh(req);
+
+    res.json({
+      ok: true,
+      tl_id: targetTl.id,
+      tl_name: targetTl.name,
+      message: 'Custom team sound removed; reverted to floor default.',
+      ...getTlSoundConfig(targetTl.id),
+    });
+  } catch (e) {
+    next(e);
+  }
 });
 
 export default router;

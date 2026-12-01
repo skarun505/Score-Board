@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { api } from '../api.js';
+import { play } from '../sound.js';
 import CounselorPage from './CounselorPage.jsx';
 import DirectoryModal from '../DirectoryModal.jsx';
 
@@ -1218,6 +1219,253 @@ const STATUS_ICONS = {
   l2_selected: 'fa-medal',
 };
 
+/* ─── Team Winning Sound Modal ─── */
+function TeamSoundModal({ token, onClose }) {
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [tlId, setTlId] = useState(null);
+  const [tlName, setTlName] = useState('');
+  const [tls, setTls] = useState([]);
+  const [saleSound, setSaleSound] = useState('');
+  const [customUrl, setCustomUrl] = useState('');
+  const [customName, setCustomName] = useState('');
+  const [globalSound, setGlobalSound] = useState('bell');
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const fileRef = useRef();
+
+  async function loadSound(targetTlId) {
+    setLoading(true);
+    setErr('');
+    try {
+      const url = targetTlId ? `/api/tl/sound?tl_id=${targetTlId}` : '/api/tl/sound';
+      const data = await api(url, { token });
+      setTlId(data.tl_id);
+      setTlName(data.tl_name || '');
+      if (Array.isArray(data.tls)) setTls(data.tls);
+      setSaleSound(data.sale_sound || '');
+      setCustomUrl(data.sale_sound_url || '');
+      setCustomName(data.sale_sound_name || '');
+      setGlobalSound(data.global_sale_sound || 'bell');
+    } catch (ex) {
+      setErr(ex.message || 'Failed to load team sound settings');
+    }
+    setLoading(false);
+  }
+
+  useEffect(() => {
+    loadSound();
+  }, [token]);
+
+  async function saveSound(e) {
+    e.preventDefault();
+    setSaving(true);
+    setErr('');
+    setMsg('');
+    try {
+      const r = await api('/api/tl/sound', {
+        method: 'PUT',
+        token,
+        body: { sale_sound: saleSound, tl_id: tlId },
+      });
+      setSaleSound(r.sale_sound || '');
+      setMsg(`✅ Saved team winning sound for ${r.tl_name || 'your team'}!`);
+    } catch (ex) {
+      setErr(ex.message || 'Failed to save sound');
+    }
+    setSaving(false);
+  }
+
+  function handleUpload(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) {
+      setErr('Audio file size must be under 8 MB.');
+      return;
+    }
+    setUploading(true);
+    setErr('');
+    setMsg('');
+    const reader = new FileReader();
+    reader.onload = async (ev) => {
+      try {
+        const r = await api('/api/tl/sound/upload', {
+          method: 'POST',
+          token,
+          body: { audio: ev.target.result, filename: file.name, tl_id: tlId },
+        });
+        setSaleSound(r.sound_url);
+        setCustomUrl(r.sound_url);
+        setCustomName(r.sound_name);
+        setMsg(`✅ Custom sound "${r.sound_name}" uploaded & activated!`);
+        play(r.sound_url, { sound_enabled: '1' });
+      } catch (ex) {
+        setErr(ex.message || 'Failed to upload audio file');
+      } finally {
+        setUploading(false);
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function handleResetCustom() {
+    if (!window.confirm('Remove custom team audio and revert to the floor default?')) return;
+    setErr('');
+    setMsg('');
+    try {
+      const r = await api(`/api/tl/sound/custom${tlId ? `?tl_id=${tlId}` : ''}`, {
+        method: 'DELETE',
+        token,
+      });
+      setSaleSound('');
+      setCustomUrl('');
+      setCustomName('');
+      setMsg(`🔄 ${r.message || 'Reverted to floor default.'}`);
+    } catch (ex) {
+      setErr(ex.message || 'Failed to reset custom sound');
+    }
+  }
+
+  const effectivePreviewSound = saleSound || globalSound || 'bell';
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modern-modal-card" style={{ maxWidth: '34rem' }} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header-row">
+          <div className="modal-title">
+            <i className="fas fa-music text-primary"></i>
+            <h3>Team Sales Closure Sound</h3>
+          </div>
+          <button className="modal-close-btn" onClick={onClose}>×</button>
+        </div>
+
+        <p className="muted" style={{ margin: '0.4rem 0 1rem', fontSize: '0.88rem', lineHeight: 1.45 }}>
+          Choose the victory sound played on the <strong>108" TV</strong> and counselor phones whenever someone on{' '}
+          <strong>{tlName ? `${tlName}'s team` : 'your team'}</strong> closes a sale.
+        </p>
+
+        {loading ? (
+          <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>
+            <i className="fas fa-spinner fa-spin" /> Loading sound settings…
+          </div>
+        ) : (
+          <form onSubmit={saveSound} className="modern-modal-form">
+            {tls.length > 0 && (
+              <div className="form-group">
+                <label>Select Team Leader</label>
+                <select
+                  value={tlId || ''}
+                  onChange={(e) => {
+                    const nextId = Number(e.target.value);
+                    setMsg('');
+                    loadSound(nextId);
+                  }}
+                >
+                  {tls.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({t.employee_code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="form-group">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
+                <label style={{ margin: 0 }}>Team Winning Sound</label>
+                <button
+                  type="button"
+                  className="btn-secondary small"
+                  onClick={() => play(effectivePreviewSound, { sound_enabled: '1' })}
+                  style={{ padding: '0.25rem 0.65rem', fontSize: '0.8rem' }}
+                >
+                  <i className="fas fa-volume-high" /> Test Sound
+                </button>
+              </div>
+              <select value={saleSound} onChange={(e) => setSaleSound(e.target.value)}>
+                <option value="">🌐 Use Floor Default ({globalSound === 'bell' ? 'Classic Bell' : globalSound})</option>
+                <option value="bell">🔔 Classic Floor Bell Chime</option>
+                <option value="applause">🎺 Triumphant Rising Victory Fanfare</option>
+                <option value="gong">🏮 Deep Resonant Floor Gong</option>
+                <option value="chime">✨ Crystal Two-Tone Chime</option>
+                <option value="soft">🎵 Soft Affirmative Melodic Chime</option>
+                {customUrl && (
+                  <option value={customUrl}>📁 Custom Team Audio: {customName || 'Uploaded File'}</option>
+                )}
+              </select>
+            </div>
+
+            <div
+              style={{
+                background: '#f8fafc',
+                border: '1.5px dashed #94a3b8',
+                borderRadius: '0.7rem',
+                padding: '0.8rem 1rem',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '0.6rem',
+                marginBottom: '0.75rem',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <i className="fas fa-file-audio" style={{ fontSize: '1.35rem', color: '#3b82f6' }} />
+                <div>
+                  <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#1e293b' }}>
+                    {customUrl ? `Active Custom File: ${customName || 'Custom Audio'}` : 'Upload Custom Team Sound'}
+                  </div>
+                  <div className="muted small">MP3, WAV, OGG, M4A, AAC · Max 8 MB</div>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac"
+                  style={{ display: 'none' }}
+                  onChange={handleUpload}
+                />
+                <button
+                  type="button"
+                  className="btn-secondary small"
+                  disabled={uploading}
+                  onClick={() => fileRef.current?.click()}
+                >
+                  {uploading ? <><i className="fas fa-spinner fa-spin" /> Uploading…</> : <><i className="fas fa-cloud-arrow-up" /> Upload Audio</>}
+                </button>
+                {customUrl && (
+                  <button type="button" className="btn-danger small" onClick={handleResetCustom} title="Remove custom audio">
+                    <i className="fas fa-trash" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {msg && (
+              <div style={{ marginBottom: '0.75rem', padding: '0.6rem 0.85rem', background: '#ecfdf5', color: '#065f46', borderRadius: '0.5rem', fontSize: '0.85rem', fontWeight: 700 }}>
+                {msg}
+              </div>
+            )}
+            {err && (
+              <div className="modal-err-box"><i className="fas fa-circle-exclamation" /> {err}</div>
+            )}
+
+            <div className="modal-btn-row">
+              <button type="button" className="btn-secondary" onClick={onClose}>Close</button>
+              <button type="submit" className="btn-primary" disabled={saving}>
+                {saving ? <><i className="fas fa-spinner fa-spin" /> Saving…</> : <><i className="fas fa-check" /> Save Team Sound</>}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function TLPage() {
   const [session, setSession] = useState(() => JSON.parse(localStorage.getItem('session') || 'null'));
   const [team, setTeam] = useState([]);
@@ -1242,6 +1490,7 @@ export default function TLPage() {
   const [showBroadcast, setShowBroadcast] = useState(false);
   const [showChangePin, setShowChangePin] = useState(false);
   const [showBatchModal, setShowBatchModal] = useState(false);
+  const [showSoundModal, setShowSoundModal] = useState(false);
 
   const timer = useRef();
   const token = session?.token;
@@ -1431,6 +1680,12 @@ export default function TLPage() {
           onClose={() => setShowBatchModal(false)}
         />
       )}
+      {showSoundModal && (
+        <TeamSoundModal
+          token={token}
+          onClose={() => setShowSoundModal(false)}
+        />
+      )}
 
       {/* Top Header */}
       <header className="tl-topbar">
@@ -1459,6 +1714,9 @@ export default function TLPage() {
           </button>
           <button className="tl-btn-action-pill broadcast" onClick={() => setShowBroadcast(true)} title="Broadcast marquee message to TV">
             <i className="fas fa-bullhorn"></i> TV Ticker
+          </button>
+          <button className="tl-btn-action-pill" onClick={() => setShowSoundModal(true)} title="Customize sales closure sound for your team" style={{ background: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d' }}>
+            <i className="fas fa-music"></i> 🔔 Team Sound
           </button>
 
           <div className="tl-user-pill" onClick={() => setShowChangePin(true)} title="Click to Change PIN" style={{ cursor: 'pointer' }}>

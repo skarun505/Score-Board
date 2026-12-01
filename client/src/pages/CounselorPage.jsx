@@ -813,7 +813,7 @@ export default function CounselorPage() {
       setToast({ id: event.id, label: st.label, is_sale: st.is_sale, seconds: undo_seconds });
       timer.current = setTimeout(() => setToast(null), (undo_seconds + 1) * 1000);
       setLeadRef('');
-      play(st.is_sale ? 'bell' : (st.sound || 'soft'), { sound_enabled: '1' });
+      play(st.is_sale ? (event?.tl?.sale_sound || 'bell') : (st.sound || 'soft'), { sound_enabled: '1' });
 
       // Confetti burst on sale!
       if (st.is_sale) spawnConfetti();
