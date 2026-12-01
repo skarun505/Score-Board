@@ -687,6 +687,10 @@ export default function CounselorPage() {
   const [isOnFire, setIsOnFire] = useState(false);
   const [canSpinWheel, setCanSpinWheel] = useState(false);
   const [loginStreak, setLoginStreak] = useState(null);
+  const [batchHistory, setBatchHistory] = useState([]);
+  const [lifetimeStats, setLifetimeStats] = useState(null);
+  const [historicalSales, setHistoricalSales] = useState([]);
+  const [historyTab, setHistoryTab] = useState('today'); // 'today' | 'history'
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('counselor_dark') === '1');
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [offlineCount, setOfflineCount] = useState(() => {
@@ -722,6 +726,9 @@ export default function CounselorPage() {
       setIsOnFire(data.is_on_fire);
       setCanSpinWheel(data.can_spin_wheel);
       setLoginStreak(data.login_streak);
+      setBatchHistory(data.batch_history || []);
+      setLifetimeStats(data.lifetime_stats || null);
+      setHistoricalSales(data.historical_sales || []);
     } catch (e) {
       if (e.status === 401) logout();
     }
@@ -1274,13 +1281,117 @@ export default function CounselorPage() {
         </div>
       </section>
 
-      {/* Today's Personal Log History */}
+      {/* Batch-Wise Sales & Lifetime Historical Breakdown */}
+      {(batchHistory.length > 0 || lifetimeStats) && (
+        <section className="counselor-history-panel" style={{ marginBottom: '1rem' }}>
+          <div className="panel-title-row" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+            <h3><i className="fas fa-layer-group" style={{ color: '#2563eb' }} /> Batch-Wise &amp; Historical Sales</h3>
+            <span style={{
+              fontSize: '0.8rem',
+              fontWeight: 800,
+              background: '#ecfdf5',
+              color: '#047857',
+              padding: '0.2rem 0.65rem',
+              borderRadius: '999px',
+              border: '1px solid #a7f3d0',
+            }}>
+              🏆 Lifetime Sales: {lifetimeStats?.total_sales ?? 0}
+            </span>
+          </div>
+
+          {batchHistory.length > 0 && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.6rem', marginTop: '0.5rem' }}>
+              {batchHistory.map((b) => (
+                <div
+                  key={b.batch_id}
+                  style={{
+                    background: 'var(--card-bg, #f8fafc)',
+                    border: `1.5px solid ${b.active ? '#3b82f6' : 'var(--border, #e2e8f0)'}`,
+                    borderRadius: '0.75rem',
+                    padding: '0.7rem 0.9rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                    <strong style={{ fontSize: '0.9rem', color: 'var(--text, #1e293b)' }}>{b.batch_name}</strong>
+                    <span style={{
+                      fontSize: '0.7rem',
+                      fontWeight: 700,
+                      padding: '0.1rem 0.45rem',
+                      borderRadius: '999px',
+                      background: b.active ? '#dbeafe' : '#e2e8f0',
+                      color: b.active ? '#1d4ed8' : '#475569',
+                    }}>
+                      {b.active ? '● Active' : 'Completed'}
+                    </span>
+                  </div>
+                  <div className="muted" style={{ fontSize: '0.74rem', marginBottom: '0.4rem' }}>
+                    {b.start_date || 'N/A'}{b.end_date ? ` → ${b.end_date}` : ''}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', fontWeight: 700 }}>
+                    <span style={{ color: '#059669' }}>Sales: {b.my_sales}</span>
+                    <span style={{ color: '#7c3aed' }}>L1: {b.my_l1}</span>
+                    <span style={{ color: '#c026d3' }}>L2: {b.my_l2}</span>
+                    <span className="muted">Upd: {b.my_updates}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Today's Personal Log History & Historical Sales */}
       <section className="counselor-history-panel">
-        <div className="panel-title-row">
-          <h3><i className="fas fa-history" /> Your Recent Updates Today</h3>
-          <span className="muted">{recent.length} logged today</span>
+        <div className="panel-title-row" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+          <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+            <button
+              type="button"
+              className={historyTab === 'today' ? 'btn-secondary small' : 'dm-toggle'}
+              style={historyTab === 'today' ? { background: '#2563eb', color: '#fff', borderColor: '#2563eb' } : undefined}
+              onClick={() => setHistoryTab('today')}
+            >
+              <i className="fas fa-history" /> Today ({recent.length})
+            </button>
+            <button
+              type="button"
+              className={historyTab === 'history' ? 'btn-secondary small' : 'dm-toggle'}
+              style={historyTab === 'history' ? { background: '#2563eb', color: '#fff', borderColor: '#2563eb' } : undefined}
+              onClick={() => setHistoryTab('history')}
+            >
+              <i className="fas fa-trophy" /> Historical Sales ({historicalSales.length})
+            </button>
+          </div>
+          <span className="muted">
+            {historyTab === 'today' ? `${recent.length} logged today` : `${lifetimeStats?.total_sales ?? historicalSales.length} all-time sales`}
+          </span>
         </div>
-        {recent.length === 0 ? (
+
+        {historyTab === 'history' ? (
+          historicalSales.length === 0 ? (
+            <div className="empty-history">
+              <i className="fas fa-trophy" style={{ fontSize: '2.2rem', color: '#94a3b8', marginBottom: '0.5rem', display: 'block' }} />
+              <span>No historical sales recorded yet.</span>
+            </div>
+          ) : (
+            <div className="history-list">
+              {historicalSales.map((item) => (
+                <div key={item.id} className="history-item sale-item">
+                  <div className="history-status-tag" style={{ backgroundColor: item.color || '#10b981' }}>
+                    <i className="fas fa-bell" style={{ marginRight: '0.4rem' }} />
+                    {item.label}
+                  </div>
+                  <div className="history-ref">
+                    {item.batch_name ? <span style={{ fontWeight: 700, color: '#2563eb', marginRight: '0.4rem' }}>[{item.batch_name}]</span> : null}
+                    {item.lead_ref ? <span>Lead: <b>{item.lead_ref}</b></span> : <span className="muted">Sale closure</span>}
+                  </div>
+                  <div className="history-time">
+                    <i className="fas fa-calendar-day" /> {item.business_date} · {new Date(item.created_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        ) : recent.length === 0 ? (
           <div className="empty-history">
             <i className="fas fa-clipboard-list" style={{ fontSize: '2.5rem', color: '#94a3b8', marginBottom: '0.5rem', display: 'block' }} />
             <span>No calls logged yet today. Tap any button above to record your first call!</span>

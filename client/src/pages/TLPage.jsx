@@ -814,6 +814,21 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
   const [showCreate, setShowCreate] = useState(false);
   const [editingProgId, setEditingProgId] = useState(null);
   const [editTargetValue, setEditTargetValue] = useState('');
+  const [batchView, setBatchView] = useState('active'); // 'active' | 'history'
+  const [historyDetail, setHistoryDetail] = useState(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+
+  async function openBatchHistory(batchId) {
+    setLoadingDetail(true);
+    setErr('');
+    try {
+      const data = await api(`/api/tl/batches/${batchId}/history`, { token });
+      setHistoryDetail(data);
+    } catch (ex) {
+      setErr(ex.message || 'Failed to load batch historical data');
+    }
+    setLoadingDetail(false);
+  }
 
   // Create batch form
   const [selectedProgId, setSelectedProgId] = useState('');
@@ -982,12 +997,162 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
           </form>
         )}
 
+        {/* View Tabs: Active Programs vs All Batches Historical Data */}
+        <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.85rem', borderBottom: '2px solid #f1f5f9', paddingBottom: '0.6rem' }}>
+          <button
+            type="button"
+            className={batchView === 'active' ? 'btn-primary' : 'btn-secondary'}
+            style={{ padding: '0.4rem 0.9rem', fontSize: '0.85rem' }}
+            onClick={() => { setBatchView('active'); setHistoryDetail(null); }}
+          >
+            <i className="fas fa-bolt" /> Active Batches ({activeBatches.length})
+          </button>
+          <button
+            type="button"
+            className={batchView === 'history' ? 'btn-primary' : 'btn-secondary'}
+            style={{ padding: '0.4rem 0.9rem', fontSize: '0.85rem' }}
+            onClick={() => { setBatchView('history'); setHistoryDetail(null); }}
+          >
+            <i className="fas fa-clock-rotate-left" /> All Batches Historical Data ({batches.length})
+          </button>
+        </div>
+
         {/* Batches Table / Program Target List */}
         {loading ? (
           <div style={{ textAlign: 'center', padding: '2rem' }}>
             <i className="fas fa-spinner fa-spin" style={{ fontSize: '1.8rem', color: '#2563eb' }} />
             <p>Loading batches…</p>
           </div>
+        ) : batchView === 'history' ? (
+          historyDetail ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <div>
+                  <h4 style={{ margin: 0, color: '#0f172a' }}>
+                    {historyDetail.batch.program_name} — {historyDetail.batch.name}
+                  </h4>
+                  <span className="muted small">
+                    {historyDetail.batch.start_date || 'N/A'} → {historyDetail.batch.active ? 'Present (Active)' : (historyDetail.batch.end_date || 'Completed')}
+                  </span>
+                </div>
+                <button type="button" className="btn-secondary small" onClick={() => setHistoryDetail(null)}>
+                  <i className="fas fa-arrow-left" /> Back to All Batches
+                </button>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(105px, 1fr))', gap: '0.5rem' }}>
+                <div style={{ background: '#ecfdf5', padding: '0.6rem', borderRadius: '0.6rem', textAlign: 'center' }}>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#059669' }}>{historyDetail.summary.sales} / {historyDetail.batch.target}</div>
+                  <div className="muted small">Sales / Target</div>
+                </div>
+                <div style={{ background: '#f5f3ff', padding: '0.6rem', borderRadius: '0.6rem', textAlign: 'center' }}>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#7c3aed' }}>{historyDetail.summary.l1}</div>
+                  <div className="muted small">L1 Selected</div>
+                </div>
+                <div style={{ background: '#fdf4ff', padding: '0.6rem', borderRadius: '0.6rem', textAlign: 'center' }}>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#c026d3' }}>{historyDetail.summary.l2}</div>
+                  <div className="muted small">L2 Selected</div>
+                </div>
+                <div style={{ background: '#eff6ff', padding: '0.6rem', borderRadius: '0.6rem', textAlign: 'center' }}>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#2563eb' }}>{historyDetail.summary.total_updates}</div>
+                  <div className="muted small">Total Updates</div>
+                </div>
+              </div>
+
+              <div>
+                <h5 style={{ margin: '0.2rem 0 0.5rem', color: '#334155' }}>Counselor Performance in This Batch</h5>
+                {historyDetail.counselors.length === 0 ? (
+                  <p className="muted small">No activity recorded in this batch yet.</p>
+                ) : (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' }}>
+                      <thead>
+                        <tr style={{ borderBottom: '2px solid #e2e8f0', textAlign: 'left', color: '#64748b' }}>
+                          <th style={{ padding: '0.4rem' }}>Counselor</th>
+                          <th style={{ padding: '0.4rem' }}>Sales</th>
+                          <th style={{ padding: '0.4rem' }}>L1</th>
+                          <th style={{ padding: '0.4rem' }}>L2</th>
+                          <th style={{ padding: '0.4rem' }}>Updates</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {historyDetail.counselors.map((c) => (
+                          <tr key={c.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                            <td style={{ padding: '0.45rem', fontWeight: 700 }}>{c.name} <span className="muted small">({c.employee_code})</span></td>
+                            <td style={{ padding: '0.45rem', fontWeight: 800, color: '#059669' }}>{c.sales}</td>
+                            <td style={{ padding: '0.45rem' }}>{c.l1}</td>
+                            <td style={{ padding: '0.45rem' }}>{c.l2}</td>
+                            <td style={{ padding: '0.45rem' }}>{c.total_updates}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {historyDetail.events.length > 0 && (
+                <div>
+                  <h5 style={{ margin: '0.2rem 0 0.5rem', color: '#334155' }}>Batch Event Log ({historyDetail.events.length})</h5>
+                  <div style={{ maxHeight: '180px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '0.6rem', padding: '0.4rem' }}>
+                    {historyDetail.events.map((ev) => (
+                      <div key={ev.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.35rem 0.5rem', borderBottom: '1px solid #f1f5f9', fontSize: '0.8rem' }}>
+                        <span>
+                          <b>{ev.telecaller_name}</b> · <span style={{ color: ev.status_color, fontWeight: 700 }}>{ev.status_label}</span>
+                          {ev.lead_ref ? <span className="muted"> ({ev.lead_ref})</span> : null}
+                        </span>
+                        <span className="muted">{ev.business_date}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+              {batches.length === 0 ? (
+                <p className="muted" style={{ textAlign: 'center', padding: '1.5rem' }}>No batches found for your team programs.</p>
+              ) : (
+                batches.map((b) => {
+                  const pct = Math.min(100, Math.round(((b.sales || 0) / (b.target || 1)) * 100));
+                  return (
+                    <div key={b.id} className="tl-batch-prog-card" style={{ alignItems: 'center' }}>
+                      <div className="tl-batch-prog-info">
+                        <div className="tl-batch-prog-title">
+                          {b.program_name} — <span style={{ color: '#2563eb' }}>{b.name}</span>
+                        </div>
+                        <div className="tl-batch-prog-meta">
+                          <span className={`pill ${b.active ? 'green' : ''}`} style={!b.active ? { background: '#f1f5f9', color: '#475569' } : undefined}>
+                            {b.active ? '● Active' : 'Completed'}
+                          </span>
+                          <span> · {b.start_date || 'N/A'}{b.end_date ? ` → ${b.end_date}` : ''}</span>
+                        </div>
+                      </div>
+                      <div className="tl-batch-prog-progress">
+                        <div className="tl-batch-prog-progress-labels">
+                          <span>Sales: <b>{b.sales || 0}</b> / {b.target} · L1: {b.l1_count || 0} · L2: {b.l2_count || 0}</span>
+                          <span className="tl-batch-prog-pct">{pct}%</span>
+                        </div>
+                        <div className="tl-batch-progress-track">
+                          <div className="tl-batch-progress-fill" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                      <div className="tl-batch-prog-actions">
+                        <button
+                          type="button"
+                          className="btn-secondary small"
+                          disabled={loadingDetail}
+                          onClick={() => openBatchHistory(b.id)}
+                        >
+                          <i className="fas fa-chart-bar" /> Details
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #f1f5f9', paddingBottom: '0.5rem' }}>

@@ -94,13 +94,87 @@ router.get('/batches', (req, res) => {
            p.name AS program_name,
            (SELECT COUNT(*) FROM events e JOIN statuses s ON s.id = e.status_id
             WHERE e.program_id = b.program_id AND e.voided = 0 AND s.is_sale = 1
-              AND (e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))) AS sales
+              AND (e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))) AS sales,
+           (SELECT COUNT(*) FROM events e JOIN statuses s ON s.id = e.status_id
+            WHERE e.program_id = b.program_id AND e.voided = 0 AND s.code = 'l1_selected'
+              AND (e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))) AS l1_count,
+           (SELECT COUNT(*) FROM events e JOIN statuses s ON s.id = e.status_id
+            WHERE e.program_id = b.program_id AND e.voided = 0 AND s.code = 'l2_selected'
+              AND (e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))) AS l2_count,
+           (SELECT COUNT(*) FROM events e
+            WHERE e.program_id = b.program_id AND e.voided = 0
+              AND (e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))) AS total_updates
     FROM batches b
     JOIN programs p ON p.id = b.program_id
     ${where}
     ORDER BY b.active DESC, p.name ASC, b.id DESC
   `).all(...params);
   res.json(rows);
+});
+
+/**
+ * GET /api/tl/batches/:id/history
+ * Full historical breakdown (counselors + events) for any batch belonging to TL's programs
+ */
+router.get('/batches/:id/history', (req, res) => {
+  const batchId = Number(req.params.id);
+  const batch = db.prepare(`
+    SELECT b.*, p.name AS program_name
+    FROM batches b
+    JOIN programs p ON p.id = b.program_id
+    WHERE b.id = ?
+  `).get(batchId);
+  if (!batch) return res.status(404).json({ error: 'Batch not found.' });
+
+  if (!assertTlOwnsProgram(req, batch.program_id)) {
+    return res.status(403).json({ error: 'You can only view batch history for your own team programs.' });
+  }
+
+  const cutoff = batch.created_at || batch.start_date || '2000-01-01';
+
+  const counselors = db.prepare(`
+    SELECT u.id, u.name, u.employee_code,
+           COALESCE(SUM(CASE WHEN s.is_sale = 1 THEN 1 ELSE 0 END), 0) AS sales,
+           COALESCE(SUM(CASE WHEN s.code = 'l1_selected' THEN 1 ELSE 0 END), 0) AS l1,
+           COALESCE(SUM(CASE WHEN s.code = 'l2_selected' THEN 1 ELSE 0 END), 0) AS l2,
+           COALESCE(SUM(CASE WHEN s.code = 'interested' THEN 1 ELSE 0 END), 0) AS interested,
+           COALESCE(SUM(CASE WHEN s.code = 'follow_up' THEN 1 ELSE 0 END), 0) AS followup,
+           COUNT(e.id) AS total_updates
+    FROM events e
+    JOIN users u ON u.id = e.telecaller_id
+    JOIN statuses s ON s.id = e.status_id
+    WHERE e.program_id = ? AND e.voided = 0
+      AND (e.batch_id = ? OR (e.batch_id IS NULL AND e.created_at >= ?))
+    GROUP BY u.id
+    ORDER BY sales DESC, total_updates DESC, u.name ASC
+  `).all(batch.program_id, batch.id, cutoff);
+
+  const events = db.prepare(`
+    SELECT e.id, e.created_at, e.business_date, e.lead_ref,
+           u.name AS telecaller_name, u.employee_code,
+           s.code AS status_code, s.label AS status_label, s.color AS status_color, s.is_sale
+    FROM events e
+    JOIN users u ON u.id = e.telecaller_id
+    JOIN statuses s ON s.id = e.status_id
+    WHERE e.program_id = ? AND e.voided = 0
+      AND (e.batch_id = ? OR (e.batch_id IS NULL AND e.created_at >= ?))
+    ORDER BY e.id DESC
+    LIMIT 200
+  `).all(batch.program_id, batch.id, cutoff);
+
+  const summary = counselors.reduce(
+    (acc, c) => ({
+      sales: acc.sales + c.sales,
+      l1: acc.l1 + c.l1,
+      l2: acc.l2 + c.l2,
+      interested: acc.interested + c.interested,
+      followup: acc.followup + c.followup,
+      total_updates: acc.total_updates + c.total_updates,
+    }),
+    { sales: 0, l1: 0, l2: 0, interested: 0, followup: 0, total_updates: 0 }
+  );
+
+  res.json({ batch, summary, counselors, events });
 });
 
 /**

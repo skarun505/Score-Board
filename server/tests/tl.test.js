@@ -199,9 +199,34 @@ test('Team Leader & Advanced Counselor Features', async (t) => {
   assert.equal(testTcAfter.sales_today, 0, 'Counselor sales_today must reset to 0 on new batch');
   assert.equal(testTcAfter.updates_today, 0, 'Counselor updates_today must reset to 0 on new batch');
 
+  // 11. TL can inspect historical batch details & counselor can see batch-wise + historical sales
+  if (prevActiveBatch) {
+    const histRes = await request(app)
+      .get(`/api/tl/batches/${prevActiveBatch.id}/history`)
+      .set('Authorization', `Bearer ${tlToken}`)
+      .expect(200);
+    assert.ok(histRes.body.batch);
+    assert.ok(Array.isArray(histRes.body.counselors));
+    assert.ok(Array.isArray(histRes.body.events));
+    assert.ok(histRes.body.summary.sales >= 1);
+  }
+
+  const tcLoginRes = await request(app)
+    .post('/api/auth/login')
+    .send({ employee_code: testCode, pin: '111111' })
+    .expect(200);
+  const tcMe = await request(app)
+    .get('/api/counselor/me')
+    .set('Authorization', `Bearer ${tcLoginRes.body.token}`)
+    .expect(200);
+  assert.ok(Array.isArray(tcMe.body.batch_history), 'Counselor should receive batch_history');
+  assert.ok(tcMe.body.lifetime_stats.total_sales >= 1, 'Counselor should see lifetime_stats');
+  assert.ok(Array.isArray(tcMe.body.historical_sales) && tcMe.body.historical_sales.length >= 1, 'Counselor should see historical_sales');
+
   // Restore previous active batch and cleanup test batch/counselor
   db.prepare('DELETE FROM events WHERE telecaller_id = ?').run(newCounselorId);
   db.prepare('DELETE FROM daily_adjustments WHERE telecaller_id = ?').run(newCounselorId);
+  db.prepare('DELETE FROM user_logins WHERE user_id = ?').run(newCounselorId);
   db.prepare('DELETE FROM batches WHERE id = ?').run(newBatchRes.body.batch_id);
   if (prevActiveBatch) {
     db.prepare('UPDATE batches SET active = 1, end_date = NULL WHERE id = ?').run(prevActiveBatch.id);

@@ -67,7 +67,7 @@ router.get('/counselor/me', requireAuth(['telecaller', 'tl', 'admin']), (req, re
   const weekFrom = businessDate(new Date(now.getTime() - 6 * 86400_000));
   const tcId = req.user.id;
   const user = db.prepare(`
-    SELECT u.id, u.name, u.employee_code, u.role, u.photo_url,
+    SELECT u.id, u.name, u.employee_code, u.role, u.photo_url, u.program_id,
            p.name AS program_name, p.daily_target AS program_target,
            tl.name AS tl_name
     FROM users u
@@ -76,6 +76,15 @@ router.get('/counselor/me', requireAuth(['telecaller', 'tl', 'admin']), (req, re
     WHERE u.id = ? AND u.active = 1`).get(tcId);
 
   if (!user) return res.status(404).json({ error: 'User not found' });
+
+  const activeBatch = user.program_id
+    ? db.prepare('SELECT id, name, target, start_date, created_at FROM batches WHERE program_id = ? AND active = 1').get(user.program_id)
+    : null;
+  const activeCutoff = activeBatch ? (activeBatch.created_at || activeBatch.start_date || '2000-01-01') : null;
+  const batchScopeSql = activeBatch
+    ? ' AND (e.batch_id = ? OR (e.batch_id IS NULL AND e.created_at >= ?))'
+    : '';
+  const batchScopeParams = activeBatch ? [activeBatch.id, activeCutoff] : [];
 
   const stats = db.prepare(`
     SELECT
@@ -89,14 +98,14 @@ router.get('/counselor/me', requireAuth(['telecaller', 'tl', 'admin']), (req, re
       COALESCE(SUM(CASE WHEN s.code = 'not_interested' THEN 1 ELSE 0 END), 0) AS not_interested_today
     FROM events e
     JOIN statuses s ON s.id = e.status_id
-    WHERE e.telecaller_id = ? AND e.business_date = ? AND e.voided = 0`).get(tcId, today);
+    WHERE e.telecaller_id = ? AND e.business_date = ? AND e.voided = 0${batchScopeSql}`).get(tcId, today, ...batchScopeParams);
 
-  // Weekly sales for this counselor
+  // Weekly sales for this counselor (scoped to active batch)
   const weekRow = db.prepare(`
     SELECT COALESCE(SUM(CASE WHEN s.is_sale = 1 THEN 1 ELSE 0 END), 0) AS sales_week
     FROM events e JOIN statuses s ON s.id = e.status_id
-    WHERE e.telecaller_id = ? AND e.business_date BETWEEN ? AND ? AND e.voided = 0
-  `).get(tcId, weekFrom, today);
+    WHERE e.telecaller_id = ? AND e.business_date BETWEEN ? AND ? AND e.voided = 0${batchScopeSql}
+  `).get(tcId, weekFrom, today, ...batchScopeParams);
   stats.sales_week = weekRow?.sales_week || 0;
 
   // Personal rank on today's leaderboard
@@ -149,8 +158,57 @@ router.get('/counselor/me', requireAuth(['telecaller', 'tl', 'admin']), (req, re
     SELECT e.id, e.created_at, e.lead_ref, s.code, s.label, s.color, s.is_sale
     FROM events e
     JOIN statuses s ON s.id = e.status_id
-    WHERE e.telecaller_id = ? AND e.business_date = ? AND e.voided = 0
-    ORDER BY e.id DESC LIMIT 15`).all(tcId, today);
+    WHERE e.telecaller_id = ? AND e.business_date = ? AND e.voided = 0${batchScopeSql}
+    ORDER BY e.id DESC LIMIT 15`).all(tcId, today, ...batchScopeParams);
+
+  // Lifetime stats across all batches & dates
+  const lifetimeStats = db.prepare(`
+    SELECT
+      COUNT(e.id) AS total_updates,
+      COALESCE(SUM(CASE WHEN s.is_sale = 1 THEN 1 ELSE 0 END), 0) AS total_sales,
+      COALESCE(SUM(CASE WHEN s.code = 'l1_selected' THEN 1 ELSE 0 END), 0) AS total_l1,
+      COALESCE(SUM(CASE WHEN s.code = 'l2_selected' THEN 1 ELSE 0 END), 0) AS total_l2
+    FROM events e
+    JOIN statuses s ON s.id = e.status_id
+    WHERE e.telecaller_id = ? AND e.voided = 0
+  `).get(tcId) || { total_updates: 0, total_sales: 0, total_l1: 0, total_l2: 0 };
+
+  // Batch-wise personal sales & historical breakdown
+  const batchHistory = user.program_id
+    ? db.prepare(`
+        SELECT b.id AS batch_id, b.name AS batch_name, b.target, b.active, b.start_date, b.end_date, b.created_at,
+               (SELECT COUNT(*) FROM events e JOIN statuses s ON s.id = e.status_id
+                WHERE e.telecaller_id = ? AND e.voided = 0 AND s.is_sale = 1
+                  AND (e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))) AS my_sales,
+               (SELECT COUNT(*) FROM events e JOIN statuses s ON s.id = e.status_id
+                WHERE e.telecaller_id = ? AND e.voided = 0 AND s.code = 'l1_selected'
+                  AND (e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))) AS my_l1,
+               (SELECT COUNT(*) FROM events e JOIN statuses s ON s.id = e.status_id
+                WHERE e.telecaller_id = ? AND e.voided = 0 AND s.code = 'l2_selected'
+                  AND (e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))) AS my_l2,
+               (SELECT COUNT(*) FROM events e
+                WHERE e.telecaller_id = ? AND e.voided = 0
+                  AND (e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))) AS my_updates
+        FROM batches b
+        WHERE b.program_id = ?
+        ORDER BY b.active DESC, b.id DESC
+      `).all(tcId, tcId, tcId, tcId, user.program_id)
+    : [];
+
+  const activeBatchSummary = batchHistory.find((b) => b.active === 1) || null;
+
+  // All-time historical sales list (latest 50)
+  const historicalSales = db.prepare(`
+    SELECT e.id, e.created_at, e.business_date, e.lead_ref,
+           s.code, s.label, s.color, s.is_sale,
+           b.name AS batch_name
+    FROM events e
+    JOIN statuses s ON s.id = e.status_id
+    LEFT JOIN batches b ON b.id = e.batch_id
+    WHERE e.telecaller_id = ? AND e.voided = 0 AND s.is_sale = 1
+    ORDER BY e.id DESC
+    LIMIT 50
+  `).all(tcId);
 
   res.json({
     user,
@@ -162,6 +220,10 @@ router.get('/counselor/me', requireAuth(['telecaller', 'tl', 'admin']), (req, re
     login_streak: loginStreak,
     can_spin_wheel: (stats.sales_today || 0) >= 1,
     recent,
+    active_batch: activeBatchSummary,
+    lifetime_stats: lifetimeStats,
+    batch_history: batchHistory,
+    historical_sales: historicalSales,
   });
 });
 
