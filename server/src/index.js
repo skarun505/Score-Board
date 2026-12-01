@@ -83,7 +83,11 @@ setTimeout(runDailyBackup, 5000); // Quick initial backup verification on start
 
 /* Tier 2 Cloud PostgreSQL Hybrid Sync Engine */
 if (process.env.NODE_ENV !== 'test') {
-  cloudSync.init().catch((err) => console.error('[CloudSync] Init error:', err.message));
+  cloudSync.init()
+    .then(() => {
+      if (cloudSync.connected) io.emit('snapshot', getSnapshot());
+    })
+    .catch((err) => console.error('[CloudSync] Init error:', err.message));
 }
 
 app.get('/api/health', (req, res) => res.json({ ok: true, time: new Date().toISOString() }));

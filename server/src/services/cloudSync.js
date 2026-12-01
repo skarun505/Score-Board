@@ -212,11 +212,11 @@ export class CloudSyncService {
 
       const localEventCount = db.prepare('SELECT COUNT(*) as c FROM events').get()?.c || 0;
 
-      if (cloudEventCount > localEventCount || (cloudUserCount >= 40 && localEventCount === 0)) {
+      if (cloudEventCount > 0 || cloudUserCount > 0) {
         console.log(`📥 [CloudSync] Cloud PostgreSQL has authoritative data (${cloudEventCount} events, ${cloudUserCount} users). Hydrating Tier 1 In-Memory Engine...`);
         await this.pullAllFromCloud();
       } else {
-        console.log(`📤 [CloudSync] Pushing initial floor setup to Cloud PostgreSQL (${localEventCount} local events)...`);
+        console.log(`📤 [CloudSync] Cloud PostgreSQL is empty. Pushing initial floor setup (${localEventCount} local events)...`);
         await this.pushAllToCloud();
       }
       this.lastSyncAt = new Date().toISOString();

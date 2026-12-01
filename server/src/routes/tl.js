@@ -625,13 +625,14 @@ router.post('/broadcast', (req, res) => {
 
 /**
  * GET /api/tl/reports/summary
- * TL Report Center: Full team summary, hourly velocity, and WhatsApp copy text
+ * TL Report Center: Full team summary, hourly velocity, and WhatsApp copy text.
+ * Supports ?from=YYYY-MM-DD&to=YYYY-MM-DD for historical counselor data.
  */
 router.get('/reports/summary', (req, res) => {
   const today = businessDate();
-  const now = new Date();
-  const weekFrom = businessDate(new Date(now.getTime() - 6 * 86400_000));
-  const monthFrom = today.slice(0, 8) + '01';
+  const from = req.query.from || today;
+  const to = req.query.to || from;
+  const isHistoricalRange = from !== today || to !== today || req.query.include_history === '1';
   const isTl = req.user.role === 'tl';
   const where = isTl ? 'AND u.tl_id = ?' : '';
   const params = isTl ? [req.user.id] : [];
@@ -647,34 +648,41 @@ router.get('/reports/summary', (req, res) => {
 
   const tcIds = teamMembers.map((m) => m.id);
 
-  let countsToday = [];
+  let countsRows = [];
   let hourlySalesRows = [];
   if (tcIds.length > 0) {
     const inClause = `(${tcIds.join(',')})`;
-    countsToday = db.prepare(`
+    const batchClause = isHistoricalRange
+      ? ''
+      : "AND (b.id IS NULL OR e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))";
+    const batchJoin = isHistoricalRange
+      ? ''
+      : 'LEFT JOIN batches b ON b.program_id = e.program_id AND b.active = 1';
+
+    countsRows = db.prepare(`
       SELECT e.telecaller_id, s.code, COUNT(*) AS count
       FROM events e
       JOIN statuses s ON s.id = e.status_id
-      LEFT JOIN batches b ON b.program_id = e.program_id AND b.active = 1
-      WHERE e.telecaller_id IN ${inClause} AND e.business_date = ? AND e.voided = 0
-        AND (b.id IS NULL OR e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))
+      ${batchJoin}
+      WHERE e.telecaller_id IN ${inClause} AND e.business_date BETWEEN ? AND ? AND e.voided = 0
+        ${batchClause}
       GROUP BY e.telecaller_id, s.code
-    `).all(today);
+    `).all(from, to);
 
     hourlySalesRows = db.prepare(`
       SELECT strftime('%H', datetime(e.created_at, '+5 hours', '30 minutes')) AS hr,
              COUNT(*) AS count
       FROM events e
       JOIN statuses s ON s.id = e.status_id
-      LEFT JOIN batches b ON b.program_id = e.program_id AND b.active = 1
-      WHERE e.telecaller_id IN ${inClause} AND e.business_date = ? AND e.voided = 0 AND s.is_sale = 1
-        AND (b.id IS NULL OR e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))
+      ${batchJoin}
+      WHERE e.telecaller_id IN ${inClause} AND e.business_date BETWEEN ? AND ? AND e.voided = 0 AND s.is_sale = 1
+        ${batchClause}
       GROUP BY hr
-    `).all(today);
+    `).all(from, to);
   }
 
   const countsMap = {};
-  countsToday.forEach((c) => {
+  countsRows.forEach((c) => {
     if (!countsMap[c.telecaller_id]) countsMap[c.telecaller_id] = {};
     countsMap[c.telecaller_id][c.code] = c.count;
   });
@@ -734,7 +742,9 @@ router.get('/reports/summary', (req, res) => {
   whatsapp += `🚀 *Live Sales Command Center - Floor Update*`;
 
   res.json({
-    date: today,
+    date: from === to ? from : `${from} → ${to}`,
+    from,
+    to,
     tl_name: tlName,
     totals: {
       sales: totalSales,
@@ -750,6 +760,70 @@ router.get('/reports/summary', (req, res) => {
     members: memberStats,
     whatsapp_text: whatsapp,
   });
+});
+
+/**
+ * GET /api/tl/counselors/:id/history
+ * Full batch-wise & historical sales breakdown for a specific counselor
+ */
+router.get('/counselors/:id/history', (req, res) => {
+  const tcId = Number(req.params.id);
+  const tc = db.prepare(`
+    SELECT u.id, u.name, u.employee_code, u.program_id, u.tl_id, p.name AS program_name
+    FROM users u
+    LEFT JOIN programs p ON p.id = u.program_id
+    WHERE u.id = ? AND u.role = 'telecaller'
+  `).get(tcId);
+  if (!tc) return res.status(404).json({ error: 'Counselor not found.' });
+  if (req.user.role === 'tl' && tc.tl_id !== req.user.id) {
+    return res.status(403).json({ error: 'You can only view history for counselors in your own team.' });
+  }
+
+  const lifetime = db.prepare(`
+    SELECT
+      COUNT(e.id) AS total_updates,
+      COALESCE(SUM(CASE WHEN s.is_sale = 1 THEN 1 ELSE 0 END), 0) AS total_sales,
+      COALESCE(SUM(CASE WHEN s.code = 'l1_selected' THEN 1 ELSE 0 END), 0) AS total_l1,
+      COALESCE(SUM(CASE WHEN s.code = 'l2_selected' THEN 1 ELSE 0 END), 0) AS total_l2
+    FROM events e
+    JOIN statuses s ON s.id = e.status_id
+    WHERE e.telecaller_id = ? AND e.voided = 0
+  `).get(tcId);
+
+  const batches = tc.program_id
+    ? db.prepare(`
+        SELECT b.id AS batch_id, b.name AS batch_name, b.target, b.active, b.start_date, b.end_date,
+               (SELECT COUNT(*) FROM events e JOIN statuses s ON s.id = e.status_id
+                WHERE e.telecaller_id = ? AND e.voided = 0 AND s.is_sale = 1
+                  AND (e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))) AS sales,
+               (SELECT COUNT(*) FROM events e JOIN statuses s ON s.id = e.status_id
+                WHERE e.telecaller_id = ? AND e.voided = 0 AND s.code = 'l1_selected'
+                  AND (e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))) AS l1,
+               (SELECT COUNT(*) FROM events e JOIN statuses s ON s.id = e.status_id
+                WHERE e.telecaller_id = ? AND e.voided = 0 AND s.code = 'l2_selected'
+                  AND (e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))) AS l2,
+               (SELECT COUNT(*) FROM events e
+                WHERE e.telecaller_id = ? AND e.voided = 0
+                  AND (e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))) AS updates
+        FROM batches b
+        WHERE b.program_id = ?
+        ORDER BY b.active DESC, b.id DESC
+      `).all(tcId, tcId, tcId, tcId, tc.program_id)
+    : [];
+
+  const events = db.prepare(`
+    SELECT e.id, e.created_at, e.business_date, e.lead_ref,
+           s.code AS status_code, s.label AS status_label, s.color AS status_color, s.is_sale,
+           b.name AS batch_name
+    FROM events e
+    JOIN statuses s ON s.id = e.status_id
+    LEFT JOIN batches b ON b.id = e.batch_id
+    WHERE e.telecaller_id = ? AND e.voided = 0
+    ORDER BY e.id DESC
+    LIMIT 100
+  `).all(tcId);
+
+  res.json({ counselor: tc, lifetime, batches, events });
 });
 
 /**

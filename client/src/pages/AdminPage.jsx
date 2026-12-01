@@ -1727,15 +1727,32 @@ export default function AdminPage() {
                   />
                 </div>
               </div>
-              <a
-                href={`/api/admin/export.csv?from=${exportFrom}&to=${exportTo}`}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
                 className="btn btn-secondary"
                 style={{ display: 'inline-block', marginTop: '0.5rem' }}
+                onClick={async () => {
+                  try {
+                    const res = await fetch(`/api/admin/export.csv?from=${encodeURIComponent(exportFrom)}&to=${encodeURIComponent(exportTo)}`, {
+                      headers: { Authorization: `Bearer ${token}` },
+                    });
+                    if (!res.ok) throw new Error('Export failed');
+                    const blob = await res.blob();
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `sales_export_${exportFrom}_to_${exportTo}.csv`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    URL.revokeObjectURL(url);
+                  } catch (e) {
+                    alert(e.message || 'CSV export failed');
+                  }
+                }}
               >
                 <i className="fas fa-file-csv"></i> Download CSV Export
-              </a>
+              </button>
             </div>
           </div>
         )}

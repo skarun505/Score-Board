@@ -442,19 +442,76 @@ function CustomCountModal({ counselor, token, onDone, onClose }) {
 
 /* ─── Team Reports & EOD Analytics Modal ─── */
 function TeamReportsModal({ token, onClose }) {
+  const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
-  const [fromDate, setFromDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [toDate, setToDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [downloading, setDownloading] = useState(false);
+  const [fromDate, setFromDate] = useState(todayStr);
+  const [toDate, setToDate] = useState(todayStr);
+  const [counselorHistory, setCounselorHistory] = useState(null);
+  const [loadingCounselor, setLoadingCounselor] = useState(false);
 
   useEffect(() => {
     setLoading(true);
-    api('/api/tl/reports/summary', { token })
+    api(`/api/tl/reports/summary?from=${encodeURIComponent(fromDate)}&to=${encodeURIComponent(toDate)}`, { token })
       .then(setData)
       .catch((e) => alert(e.message))
       .finally(() => setLoading(false));
-  }, [token]);
+  }, [token, fromDate, toDate]);
+
+  async function openCounselorHistory(tcId) {
+    setLoadingCounselor(true);
+    try {
+      const res = await api(`/api/tl/counselors/${tcId}/history`, { token });
+      setCounselorHistory(res);
+    } catch (e) {
+      alert(e.message || 'Failed to load counselor history');
+    }
+    setLoadingCounselor(false);
+  }
+
+  async function downloadCsv() {
+    setDownloading(true);
+    try {
+      const res = await fetch(`/api/tl/reports/export.csv?from=${encodeURIComponent(fromDate)}&to=${encodeURIComponent(toDate)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'CSV export failed');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `team_sales_${fromDate}_to_${toDate}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      alert(e.message || 'Failed to download CSV');
+    }
+    setDownloading(false);
+  }
+
+  function setQuickRange(type) {
+    if (type === 'today') {
+      setFromDate(todayStr);
+      setToDate(todayStr);
+    } else if (type === '7d') {
+      const d = new Date(Date.now() - 6 * 86400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+      setFromDate(d);
+      setToDate(todayStr);
+    } else if (type === 'month') {
+      setFromDate(todayStr.slice(0, 8) + '01');
+      setToDate(todayStr);
+    } else if (type === 'all') {
+      setFromDate('2026-01-01');
+      setToDate(todayStr);
+    }
+  }
 
   function copyWhatsApp() {
     if (!data?.whatsapp_text) return;
@@ -480,8 +537,91 @@ function TeamReportsModal({ token, onClose }) {
             <i className="fas fa-spinner fa-spin" style={{ fontSize: '2rem', color: '#2563eb' }} />
             <p>Compiling team intelligence…</p>
           </div>
+        ) : counselorHistory ? (
+          <div className="reports-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div>
+                <h4 style={{ margin: 0, color: '#0f172a' }}>
+                  {counselorHistory.counselor.name} ({counselorHistory.counselor.employee_code})
+                </h4>
+                <span className="muted small">
+                  Program: {counselorHistory.counselor.program_name || 'N/A'} · Lifetime Sales: <b>{counselorHistory.lifetime.total_sales}</b>
+                </span>
+              </div>
+              <button type="button" className="btn-secondary small" onClick={() => setCounselorHistory(null)}>
+                <i className="fas fa-arrow-left" /> Back to Team Report
+              </button>
+            </div>
+
+            <div className="reports-kpi-grid">
+              <div className="rep-kpi-card sales">
+                <span className="lbl">Lifetime Sales</span>
+                <span className="num">{counselorHistory.lifetime.total_sales}</span>
+              </div>
+              <div className="rep-kpi-card l1">
+                <span className="lbl">Lifetime L1</span>
+                <span className="num">{counselorHistory.lifetime.total_l1}</span>
+              </div>
+              <div className="rep-kpi-card l2">
+                <span className="lbl">Lifetime L2</span>
+                <span className="num">{counselorHistory.lifetime.total_l2}</span>
+              </div>
+              <div className="rep-kpi-card callers">
+                <span className="lbl">Total Updates</span>
+                <span className="num">{counselorHistory.lifetime.total_updates}</span>
+              </div>
+            </div>
+
+            <div>
+              <h5 style={{ margin: '0.2rem 0 0.5rem', color: '#334155' }}>Batch-Wise Sales Breakdown</h5>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '0.5rem' }}>
+                {counselorHistory.batches.map((b) => (
+                  <div key={b.batch_id} style={{ background: '#f8fafc', border: `1.5px solid ${b.active ? '#3b82f6' : '#e2e8f0'}`, borderRadius: '0.65rem', padding: '0.65rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <strong>{b.batch_name}</strong>
+                      <span className="muted small">{b.active ? '● Active' : 'Completed'}</span>
+                    </div>
+                    <div className="muted small">{b.start_date || 'N/A'}{b.end_date ? ` → ${b.end_date}` : ''}</div>
+                    <div style={{ marginTop: '0.35rem', fontSize: '0.82rem', fontWeight: 700, display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: '#059669' }}>Sales: {b.sales}</span>
+                      <span>L1: {b.l1}</span>
+                      <span>L2: {b.l2}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <h5 style={{ margin: '0.2rem 0 0.5rem', color: '#334155' }}>Historical Activity Log ({counselorHistory.events.length})</h5>
+              <div style={{ maxHeight: '210px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '0.6rem', padding: '0.4rem' }}>
+                {counselorHistory.events.map((ev) => (
+                  <div key={ev.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.35rem 0.5rem', borderBottom: '1px solid #f1f5f9', fontSize: '0.82rem' }}>
+                    <span>
+                      <span style={{ color: ev.status_color, fontWeight: 700 }}>{ev.status_label}</span>
+                      {ev.batch_name ? <span className="muted"> · [{ev.batch_name}]</span> : null}
+                      {ev.lead_ref ? <span className="muted"> ({ev.lead_ref})</span> : null}
+                    </span>
+                    <span className="muted">{ev.business_date}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
         ) : (
           <div className="reports-modal-body">
+            {/* Quick Date Range Filter */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem', padding: '0.55rem 0.75rem', background: '#f8fafc', borderRadius: '0.7rem', border: '1px solid #e2e8f0' }}>
+              <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                <button type="button" className="btn-secondary small" onClick={() => setQuickRange('today')}>Today</button>
+                <button type="button" className="btn-secondary small" onClick={() => setQuickRange('7d')}>Last 7 Days</button>
+                <button type="button" className="btn-secondary small" onClick={() => setQuickRange('month')}>This Month</button>
+                <button type="button" className="btn-secondary small" onClick={() => setQuickRange('all')}>All Time History</button>
+              </div>
+              <span className="muted small" style={{ fontWeight: 700 }}>
+                Showing: {data?.date || `${fromDate} → ${toDate}`}
+              </span>
+            </div>
             {/* KPI Cards */}
             <div className="reports-kpi-grid">
               <div className="rep-kpi-card sales">
@@ -571,7 +711,21 @@ function TeamReportsModal({ token, onClose }) {
                       <td><b>{m.l2}</b></td>
                       <td>{m.interested}</td>
                       <td>{m.followup}</td>
-                      <td><b>{m.total_updates}</b></td>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                          <b>{m.total_updates}</b>
+                          <button
+                            type="button"
+                            className="btn-secondary small"
+                            style={{ padding: '0.15rem 0.45rem', fontSize: '0.72rem' }}
+                            disabled={loadingCounselor}
+                            onClick={() => openCounselorHistory(m.id)}
+                            title="View counselor's batch-wise & historical sales"
+                          >
+                            History
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -594,14 +748,14 @@ function TeamReportsModal({ token, onClose }) {
                   <label>To:</label>
                   <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
                 </div>
-                <a
-                  href={`/api/tl/reports/export.csv?from=${fromDate}&to=${toDate}`}
-                  target="_blank"
-                  rel="noreferrer"
+                <button
+                  type="button"
+                  onClick={downloadCsv}
+                  disabled={downloading}
                   className="btn-export-csv"
                 >
-                  <i className="fas fa-file-csv"></i> Download CSV
-                </a>
+                  <i className={`fas ${downloading ? 'fa-spinner fa-spin' : 'fa-file-csv'}`}></i> {downloading ? 'Downloading…' : 'Download CSV'}
+                </button>
               </div>
             </div>
           </div>
