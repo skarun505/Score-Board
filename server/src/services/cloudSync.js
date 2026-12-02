@@ -552,6 +552,9 @@ export class CloudSyncService {
         // Uploaded Assets
         const insAsset = db.prepare('INSERT OR REPLACE INTO uploaded_assets (filename, mime, data_base64, updated_at) VALUES (?,?,?,?)');
         for (const a of assets) insAsset.run(a.filename, a.mime, a.data_base64, a.updated_at);
+
+        // Clear any stale login lockouts after cloud hydration
+        db.prepare('DELETE FROM login_attempts').run();
       })();
 
       this.lastSyncAt = new Date().toISOString();
