@@ -646,24 +646,23 @@ function TeamReportsModal({ token, onClose }) {
               </div>
             </div>
 
-            {/* Hourly Sales Velocity Graph */}
+            {/* Daily Sales Trend Graph */}
             <div className="hourly-velocity-box">
               <div className="sec-header">
-                <i className="fas fa-bolt text-amber"></i>
-                <b>Today's Hourly Sales Velocity (IST)</b>
+                <i className="fas fa-calendar-days text-primary"></i>
+                <b>Daily Sales Trend</b>
               </div>
               <div className="velocity-bars-row">
-                {Object.entries(data?.hourly_sales || {}).map(([hr, count]) => {
-                  const maxSales = Math.max(1, ...Object.values(data?.hourly_sales || {}));
-                  const pct = Math.round((count / maxSales) * 100);
-                  const displayHr = `${hr.padStart(2, '0')}:00`;
+                {(data?.daily_sales || []).map((d) => {
+                  const maxSales = Math.max(1, ...(data?.daily_sales || []).map((x) => x.count));
+                  const pct = Math.round((d.count / maxSales) * 100);
                   return (
-                    <div key={hr} className="v-bar-col">
-                      <span className="v-bar-num">{count > 0 ? count : ''}</span>
+                    <div key={d.date} className="v-bar-col" title={`${d.date}: ${d.count} sales`}>
+                      <span className="v-bar-num">{d.count > 0 ? d.count : ''}</span>
                       <div className="v-bar-track">
-                        <div className="v-bar-fill" style={{ height: `${pct}%`, background: count > 0 ? '#10b981' : '#e2e8f0' }} />
+                        <div className="v-bar-fill" style={{ height: `${pct}%`, background: d.count > 0 ? '#10b981' : '#e2e8f0' }} />
                       </div>
-                      <span className="v-bar-label">{displayHr.slice(0, 2)}</span>
+                      <span className="v-bar-label">{d.label}</span>
                     </div>
                   );
                 })}

@@ -757,7 +757,12 @@ router.get('/reports/summary', (req, res) => {
   const tcIds = teamMembers.map((m) => m.id);
 
   let countsRows = [];
-  let hourlySalesRows = [];
+  let dailySalesRows = [];
+  // When viewing a single day, show the 7-day daily trend ending on `to`
+  const chartFrom = from === to
+    ? businessDate(new Date(new Date(`${to}T12:00:00Z`).getTime() - 6 * 86400_000))
+    : from;
+
   if (tcIds.length > 0) {
     const inClause = `(${tcIds.join(',')})`;
     const batchClause = isHistoricalRange
@@ -777,16 +782,14 @@ router.get('/reports/summary', (req, res) => {
       GROUP BY e.telecaller_id, s.code
     `).all(from, to);
 
-    hourlySalesRows = db.prepare(`
-      SELECT strftime('%H', datetime(e.created_at, '+5 hours', '30 minutes')) AS hr,
-             COUNT(*) AS count
+    dailySalesRows = db.prepare(`
+      SELECT e.business_date AS day, COUNT(*) AS count
       FROM events e
       JOIN statuses s ON s.id = e.status_id
-      ${batchJoin}
       WHERE e.telecaller_id IN ${inClause} AND e.business_date BETWEEN ? AND ? AND e.voided = 0 AND s.is_sale = 1
-        ${batchClause}
-      GROUP BY hr
-    `).all(from, to);
+      GROUP BY e.business_date
+      ORDER BY e.business_date ASC
+    `).all(chartFrom, to);
   }
 
   const countsMap = {};
@@ -814,13 +817,21 @@ router.get('/reports/summary', (req, res) => {
     };
   }).sort((a, b) => b.sales - a.sales || b.total_updates - a.total_updates);
 
-  // Hourly velocity (09:00 to 20:00)
-  const hourlySales = {};
-  for (let h = 9; h <= 20; h++) hourlySales[h] = 0;
-  hourlySalesRows.forEach((r) => {
-    const hr = Number(r.hr);
-    if (!isNaN(hr)) hourlySales[hr] = r.count;
-  });
+  // Daily sales series (last 7 days or selected date range, capped at 14 most recent days for clean chart)
+  const dailyMap = Object.fromEntries(dailySalesRows.map((r) => [r.day, r.count]));
+  const dailySales = [];
+  const startMs = new Date(`${chartFrom}T12:00:00Z`).getTime();
+  const endMs = new Date(`${to}T12:00:00Z`).getTime();
+  const totalDays = Math.max(1, Math.round((endMs - startMs) / 86400_000) + 1);
+  const stepStartMs = totalDays > 14 ? endMs - 13 * 86400_000 : startMs;
+  for (let ms = stepStartMs; ms <= endMs; ms += 86400_000) {
+    const dStr = new Date(ms).toISOString().slice(0, 10);
+    dailySales.push({
+      date: dStr,
+      label: dStr.slice(5), // MM-DD
+      count: dailyMap[dStr] || 0,
+    });
+  }
 
   const totalSales = memberStats.reduce((sum, m) => sum + m.sales, 0);
   const totalL1 = memberStats.reduce((sum, m) => sum + m.l1, 0);
@@ -864,7 +875,7 @@ router.get('/reports/summary', (req, res) => {
       active_callers: activeCallers,
       total_callers: memberStats.length,
     },
-    hourly_sales: hourlySales,
+    daily_sales: dailySales,
     members: memberStats,
     whatsapp_text: whatsapp,
   });
