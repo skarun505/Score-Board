@@ -1358,26 +1358,24 @@ export default function CounselorPage() {
 
       {/* Today's Personal Log History & Historical Sales */}
       <section className="counselor-history-panel">
-        <div className="panel-title-row" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
-          <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+        <div className="panel-title-row" style={{ flexWrap: 'wrap', gap: '0.6rem' }}>
+          <div className="modern-segmented-tabs" style={{ width: 'auto', marginBottom: 0, flex: '1 1 240px' }}>
             <button
               type="button"
-              className={historyTab === 'today' ? 'btn-secondary small' : 'dm-toggle'}
-              style={historyTab === 'today' ? { background: '#2563eb', color: '#fff', borderColor: '#2563eb' } : undefined}
+              className={`modern-tab-btn ${historyTab === 'today' ? 'active' : ''}`}
               onClick={() => setHistoryTab('today')}
             >
               <i className="fas fa-history" /> Today ({recent.length})
             </button>
             <button
               type="button"
-              className={historyTab === 'history' ? 'btn-secondary small' : 'dm-toggle'}
-              style={historyTab === 'history' ? { background: '#2563eb', color: '#fff', borderColor: '#2563eb' } : undefined}
+              className={`modern-tab-btn ${historyTab === 'history' ? 'active' : ''}`}
               onClick={() => setHistoryTab('history')}
             >
               <i className="fas fa-trophy" /> Historical Sales ({historicalSales.length})
             </button>
           </div>
-          <span className="muted">
+          <span className="muted" style={{ fontSize: '0.82rem', fontWeight: 700 }}>
             {historyTab === 'today' ? `${recent.length} logged today` : `${lifetimeStats?.total_sales ?? historicalSales.length} all-time sales`}
           </span>
         </div>

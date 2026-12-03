@@ -1122,19 +1122,17 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
           <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
             <button
               type="button"
-              className="btn-secondary"
-              style={{ padding: '0.45rem 0.85rem', fontSize: '0.84rem', whiteSpace: 'nowrap' }}
+              className="btn-secondary small"
               onClick={() => { setShowCreateProg(!showCreateProg); setShowCreate(false); setErr(''); setSuccess(''); }}
             >
-              <i className={`fas ${showCreateProg ? 'fa-minus' : 'fa-folder-plus'}`}></i> {showCreateProg ? 'Close' : '+ New Program'}
+              <i className={`fas ${showCreateProg ? 'fa-minus' : 'fa-folder-plus'}`}></i> {showCreateProg ? 'Close' : 'New Program'}
             </button>
             <button
               type="button"
-              className="btn-primary"
-              style={{ padding: '0.45rem 0.9rem', fontSize: '0.85rem', whiteSpace: 'nowrap' }}
+              className="btn-primary small"
               onClick={() => { setShowCreate(!showCreate); setShowCreateProg(false); setErr(''); setSuccess(''); }}
             >
-              <i className={`fas ${showCreate ? 'fa-minus' : 'fa-plus'}`}></i> {showCreate ? 'Close Form' : '+ New Batch'}
+              <i className={`fas ${showCreate ? 'fa-minus' : 'fa-plus'}`}></i> {showCreate ? 'Close' : 'New Batch'}
             </button>
           </div>
         </div>
@@ -1250,19 +1248,17 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
         )}
 
         {/* View Tabs: Active Programs vs All Batches Historical Data */}
-        <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.85rem', borderBottom: '2px solid #f1f5f9', paddingBottom: '0.6rem' }}>
+        <div className="modern-segmented-tabs">
           <button
             type="button"
-            className={batchView === 'active' ? 'btn-primary' : 'btn-secondary'}
-            style={{ padding: '0.4rem 0.9rem', fontSize: '0.85rem' }}
+            className={`modern-tab-btn ${batchView === 'active' ? 'active' : ''}`}
             onClick={() => { setBatchView('active'); setHistoryDetail(null); }}
           >
             <i className="fas fa-bolt" /> Active Batches ({activeBatches.length})
           </button>
           <button
             type="button"
-            className={batchView === 'history' ? 'btn-primary' : 'btn-secondary'}
-            style={{ padding: '0.4rem 0.9rem', fontSize: '0.85rem' }}
+            className={`modern-tab-btn ${batchView === 'history' ? 'active' : ''}`}
             onClick={() => { setBatchView('history'); setHistoryDetail(null); }}
           >
             <i className="fas fa-clock-rotate-left" /> All Batches Historical Data ({batches.length})
@@ -1482,7 +1478,7 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
                     ) : (
                       <button
                         type="button"
-                        className="btn-secondary tl-btn-edit-target"
+                        className="btn-secondary small tl-btn-edit-target"
                         onClick={() => {
                           setEditingProgId(p.id);
                           setEditTargetValue(String(bTarget));
@@ -1492,7 +1488,7 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
                         }}
                         title="Edit batch number/name and target"
                       >
-                        <i className="fas fa-pencil text-primary"></i>
+                        <i className="fas fa-pen-to-square" style={{ color: '#2563eb' }}></i>
                         <span>Edit ({activeB?.name || 'Batch 1'} · {bTarget})</span>
                       </button>
                     )}
