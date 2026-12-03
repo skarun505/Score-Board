@@ -627,7 +627,7 @@ export default function TVPage() {
                 <div className="drag-strip-header">
                   <div className="drag-strip-title">
                     <i className="fas fa-flag-checkered text-warning"></i>
-                    <span>2D FLOOR DRAG RACE (TO 100% TARGET)</span>
+                    <span>2D FLOOR DRAG RACE (PROGRAM-NORMALIZED SCORE)</span>
                   </div>
                   <span className="drag-finish-badge">🏁 100% FINISH</span>
                 </div>

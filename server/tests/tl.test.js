@@ -223,6 +223,28 @@ test('Team Leader & Advanced Counselor Features', async (t) => {
   assert.ok(tcMe.body.lifetime_stats.total_sales >= 1, 'Counselor should see lifetime_stats');
   assert.ok(Array.isArray(tcMe.body.historical_sales) && tcMe.body.historical_sales.length >= 1, 'Counselor should see historical_sales');
 
+  // 12. TL creates a new program & edits existing batch number/name + target
+  const newProgRes = await request(app)
+    .post('/api/tl/programs')
+    .set('Authorization', `Bearer ${tlToken}`)
+    .send({ name: `Test TL Program ${Date.now()}`, batch_name: 'Cohort A', target: 25 })
+    .expect(201);
+  assert.ok(newProgRes.body.id);
+
+  await request(app)
+    .post(`/api/tl/programs/${newProgRes.body.id}/batch-target`)
+    .set('Authorization', `Bearer ${tlToken}`)
+    .send({ batch_name: 'Batch 102', target: 35 })
+    .expect(200);
+
+  const editedBatch = db.prepare('SELECT name, target FROM batches WHERE program_id = ? AND active = 1').get(newProgRes.body.id);
+  assert.equal(editedBatch.name, 'Batch 102');
+  assert.equal(editedBatch.target, 35);
+
+  // Cleanup created test program & batch
+  db.prepare('DELETE FROM batches WHERE program_id = ?').run(newProgRes.body.id);
+  db.prepare('DELETE FROM programs WHERE id = ?').run(newProgRes.body.id);
+
   // Restore previous active batch and cleanup test batch/counselor
   db.prepare('DELETE FROM events WHERE telecaller_id = ?').run(newCounselorId);
   db.prepare('DELETE FROM daily_adjustments WHERE telecaller_id = ?').run(newCounselorId);

@@ -24,11 +24,15 @@ const refresh = (req) => {
 };
 
 function getTlProgramIds(tlId) {
-  const rows = db.prepare(`
+  const userRows = db.prepare(`
     SELECT DISTINCT program_id FROM users
     WHERE active = 1 AND program_id IS NOT NULL AND (tl_id = ? OR id = ?)
   `).all(tlId, tlId);
-  return rows.map((r) => r.program_id);
+  const ownedRows = db.prepare(`
+    SELECT id AS program_id FROM programs
+    WHERE active = 1 AND tl_id = ?
+  `).all(tlId);
+  return [...new Set([...userRows.map((r) => r.program_id), ...ownedRows.map((r) => r.program_id)])];
 }
 
 function assertTlOwnsProgram(req, programId) {
@@ -74,6 +78,68 @@ router.get('/programs', (req, res) => {
     ORDER BY p.name
   `).all();
   res.json(rows);
+});
+
+/**
+ * POST /api/tl/programs
+ * TL creates a new program for their own team (automatically creates its first active batch)
+ */
+router.post('/programs', (req, res) => {
+  const { name, target = 50, batch_name = 'Batch 1', tl_id } = req.body || {};
+  const progName = String(name || '').trim();
+  if (!progName) return res.status(400).json({ error: 'Program name is required.' });
+
+  const batchTarget = Number(target);
+  if (isNaN(batchTarget) || batchTarget < 0) {
+    return res.status(400).json({ error: 'Target must be a non-negative number.' });
+  }
+
+  const existing = db.prepare('SELECT id FROM programs WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))').get(progName);
+  if (existing) {
+    return res.status(409).json({ error: `Program "${progName}" already exists.` });
+  }
+
+  const ownerTlId = req.user.role === 'tl' ? req.user.id : (tl_id ? Number(tl_id) : null);
+  const bName = String(batch_name || 'Batch 1').trim() || 'Batch 1';
+  const today = businessDate();
+  const nowIso = new Date().toISOString();
+
+  const pRes = db.prepare(`
+    INSERT INTO programs (name, daily_target, tl_id, active)
+    VALUES (?, ?, ?, 1)
+  `).run(progName, batchTarget, ownerTlId);
+  const newProgId = Number(pRes.lastInsertRowid);
+
+  const bRes = db.prepare(`
+    INSERT INTO batches (name, program_id, target, active, start_date, created_by, created_at)
+    VALUES (?, ?, ?, 1, ?, ?, ?)
+  `).run(bName, newProgId, batchTarget, today, req.user.id, nowIso);
+  const newBatchId = Number(bRes.lastInsertRowid);
+
+  try {
+    const progRow = db.prepare('SELECT * FROM programs WHERE id = ?').get(newProgId);
+    if (progRow) cloudSync.queueMutation('programs', 'UPSERT', progRow);
+  } catch {}
+  queueBatchSync(newBatchId);
+
+  audit(req.user.id, 'program.create', 'program', newProgId, {
+    name: progName,
+    batch_name: bName,
+    target: batchTarget,
+    tl_id: ownerTlId,
+  });
+
+  refresh(req);
+
+  res.status(201).json({
+    ok: true,
+    id: newProgId,
+    name: progName,
+    batch_id: newBatchId,
+    batch_name: bName,
+    target: batchTarget,
+    message: `Program "${progName}" (${bName}, Target: ${batchTarget}) created successfully!`,
+  });
 });
 
 /**

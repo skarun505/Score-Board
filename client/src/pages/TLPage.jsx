@@ -966,11 +966,18 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
   const [err, setErr] = useState('');
   const [success, setSuccess] = useState('');
   const [showCreate, setShowCreate] = useState(false);
+  const [showCreateProg, setShowCreateProg] = useState(false);
   const [editingProgId, setEditingProgId] = useState(null);
   const [editTargetValue, setEditTargetValue] = useState('');
+  const [editBatchName, setEditBatchName] = useState('');
   const [batchView, setBatchView] = useState('active'); // 'active' | 'history'
   const [historyDetail, setHistoryDetail] = useState(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+
+  // Create program form
+  const [newProgName, setNewProgName] = useState('');
+  const [newProgBatchName, setNewProgBatchName] = useState('Batch 1');
+  const [newProgTarget, setNewProgTarget] = useState(50);
 
   async function openBatchHistory(batchId) {
     setLoadingDetail(true);
@@ -1040,6 +1047,37 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
     setSaving(false);
   }
 
+  async function handleCreateProgram(e) {
+    e.preventDefault();
+    if (!newProgName.trim()) {
+      setErr('Please enter a program name');
+      return;
+    }
+    setSaving(true);
+    setErr('');
+    setSuccess('');
+    try {
+      const res = await api('/api/tl/programs', {
+        method: 'POST',
+        token,
+        body: {
+          name: newProgName.trim(),
+          batch_name: newProgBatchName.trim() || 'Batch 1',
+          target: Number(newProgTarget) || 0,
+        },
+      });
+      setSuccess(res.message);
+      setNewProgName('');
+      setNewProgBatchName('Batch 1');
+      setShowCreateProg(false);
+      await loadBatches();
+      onDone();
+    } catch (ex) {
+      setErr(ex.message || 'Failed to create program');
+    }
+    setSaving(false);
+  }
+
   async function handleQuickTargetSave(progId) {
     if (!editTargetValue || isNaN(Number(editTargetValue))) return;
     setSaving(true);
@@ -1048,7 +1086,10 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
       const res = await api(`/api/tl/programs/${progId}/batch-target`, {
         method: 'POST',
         token,
-        body: { target: Number(editTargetValue) },
+        body: {
+          target: Number(editTargetValue),
+          batch_name: editBatchName.trim() || undefined,
+        },
       });
       setSuccess(res.message);
       setEditingProgId(null);
@@ -1074,22 +1115,79 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
           <button className="modal-close-btn" onClick={onClose}>×</button>
         </div>
 
-        <div className="tl-batch-modal-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '0.8rem 0', gap: '0.6rem' }}>
-          <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
-            Manage batches &amp; targets for your team&apos;s programs. Creating a new active batch starts fresh leads &amp; resets live team counters to 0.
+        <div className="tl-batch-modal-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '0.8rem 0', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <p className="muted" style={{ margin: 0, fontSize: '0.9rem', flex: '1 1 220px' }}>
+            Manage programs, batch numbers &amp; targets for your team. Creating a new active batch resets live team counters to 0.
           </p>
-          <button
-            type="button"
-            className="btn-primary"
-            style={{ padding: '0.45rem 0.9rem', fontSize: '0.85rem', whiteSpace: 'nowrap' }}
-            onClick={() => { setShowCreate(!showCreate); setErr(''); setSuccess(''); }}
-          >
-            <i className={`fas ${showCreate ? 'fa-minus' : 'fa-plus'}`}></i> {showCreate ? 'Close Form' : '+ New Batch'}
-          </button>
+          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ padding: '0.45rem 0.85rem', fontSize: '0.84rem', whiteSpace: 'nowrap' }}
+              onClick={() => { setShowCreateProg(!showCreateProg); setShowCreate(false); setErr(''); setSuccess(''); }}
+            >
+              <i className={`fas ${showCreateProg ? 'fa-minus' : 'fa-folder-plus'}`}></i> {showCreateProg ? 'Close' : '+ New Program'}
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              style={{ padding: '0.45rem 0.9rem', fontSize: '0.85rem', whiteSpace: 'nowrap' }}
+              onClick={() => { setShowCreate(!showCreate); setShowCreateProg(false); setErr(''); setSuccess(''); }}
+            >
+              <i className={`fas ${showCreate ? 'fa-minus' : 'fa-plus'}`}></i> {showCreate ? 'Close Form' : '+ New Batch'}
+            </button>
+          </div>
         </div>
 
         {err && <div className="modal-err-box"><i className="fas fa-circle-exclamation" /> {err}</div>}
         {success && <div className="modal-success-box"><i className="fas fa-circle-check" /> {success}</div>}
+
+        {/* Create New Program Form */}
+        {showCreateProg && (
+          <form onSubmit={handleCreateProgram} className="modern-modal-form" style={{ background: '#eff6ff', padding: '1rem', borderRadius: '0.9rem', border: '1.5px solid #bfdbfe', marginBottom: '1rem' }}>
+            <h4 style={{ margin: '0 0 0.8rem', color: '#1e3a8a', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <i className="fas fa-folder-plus text-primary"></i> Add New Team Program
+            </h4>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.8rem' }}>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label>Program Name *</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Axis Ops"
+                  value={newProgName}
+                  onChange={(e) => setNewProgName(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label>Initial Batch Number / Name</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Batch 1"
+                  value={newProgBatchName}
+                  onChange={(e) => setNewProgBatchName(e.target.value)}
+                />
+              </div>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label>Batch Sales Target</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="5000"
+                  value={newProgTarget}
+                  onChange={(e) => setNewProgTarget(e.target.value)}
+                  required
+                />
+              </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.8rem' }}>
+              <button type="button" className="btn-secondary" onClick={() => setShowCreateProg(false)}>Cancel</button>
+              <button type="submit" className="btn-primary" disabled={saving}>
+                {saving ? <><i className="fas fa-spinner fa-spin" /> Creating…</> : <><i className="fas fa-check" /> Create Program</>}
+              </button>
+            </div>
+          </form>
+        )}
 
         {/* Create Batch Collapsible Form */}
         {showCreate && (
@@ -1347,12 +1445,22 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
                   {/* Target Edit & Actions */}
                   <div className="tl-batch-prog-actions">
                     {isEditing ? (
-                      <div className="tl-batch-edit-row">
+                      <div className="tl-batch-edit-row" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
+                        <input
+                          type="text"
+                          className="tl-batch-target-input"
+                          style={{ width: '7.5rem', textAlign: 'left' }}
+                          placeholder="Batch name"
+                          value={editBatchName}
+                          onChange={(e) => setEditBatchName(e.target.value)}
+                          title="Batch Number / Name"
+                        />
                         <input
                           type="number"
                           className="tl-batch-target-input"
                           value={editTargetValue}
                           onChange={(e) => setEditTargetValue(e.target.value)}
+                          title="Batch Target"
                           autoFocus
                         />
                         <button
@@ -1378,13 +1486,14 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
                         onClick={() => {
                           setEditingProgId(p.id);
                           setEditTargetValue(String(bTarget));
+                          setEditBatchName(activeB?.name || 'Batch 1');
                           setErr('');
                           setSuccess('');
                         }}
-                        title="Change target for this program's batch"
+                        title="Edit batch number/name and target"
                       >
                         <i className="fas fa-pencil text-primary"></i>
-                        <span>Edit Target ({bTarget})</span>
+                        <span>Edit ({activeB?.name || 'Batch 1'} · {bTarget})</span>
                       </button>
                     )}
                   </div>

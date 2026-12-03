@@ -184,11 +184,16 @@ export function calculateTlArena(today, customDb = db) {
       WHERE u.tl_id = ? AND u.role = 'telecaller' AND u.active = 1
     `).all(tl.id);
 
-    const progIds = [...new Set(counselors.map((c) => c.program_id).filter(Boolean))];
+    let ownedProgIds = [];
+    try {
+      ownedProgIds = customDb.prepare('SELECT id FROM programs WHERE active = 1 AND tl_id = ?').all(tl.id).map((r) => r.id);
+    } catch {}
+    const progIds = [...new Set([...counselors.map((c) => c.program_id).filter(Boolean), ...ownedProgIds])];
 
     let todaySales = 0;
     let batchSales = 0;
     let batchTarget = 0;
+    const progPcts = [];
 
     for (const pid of progIds) {
       const b = batchMap[pid];
@@ -196,15 +201,16 @@ export function calculateTlArena(today, customDb = db) {
       const target = b?.target || (pRow?.daily_target > 0 ? pRow.daily_target * 5 : 50);
       batchTarget += target;
 
+      let progBatchSales = 0;
       if (b?.id) {
         const cutoff = b.created_at || b.start_date || '2000-01-01';
-        const bs = customDb.prepare(`
+        progBatchSales = customDb.prepare(`
           SELECT COUNT(*) as n FROM events e
           JOIN statuses s ON s.id = e.status_id
           WHERE e.program_id = ? AND e.voided = 0 AND s.is_sale = 1
             AND (e.batch_id = ? OR (e.batch_id IS NULL AND e.created_at >= ?))
         `).get(pid, b.id, cutoff)?.n || 0;
-        batchSales += bs;
+        batchSales += progBatchSales;
 
         const ts = customDb.prepare(`
           SELECT COUNT(*) as n FROM events e
@@ -214,17 +220,28 @@ export function calculateTlArena(today, customDb = db) {
         `).get(pid, today, b.id, cutoff)?.n || 0;
         todaySales += ts;
       } else {
-        const bs = customDb.prepare(`
+        progBatchSales = customDb.prepare(`
           SELECT COUNT(*) as n FROM events e
           JOIN statuses s ON s.id = e.status_id
           WHERE e.program_id = ? AND e.business_date = ? AND e.voided = 0 AND s.is_sale = 1
         `).get(pid, today)?.n || 0;
-        batchSales += bs;
-        todaySales += bs;
+        batchSales += progBatchSales;
+        todaySales += progBatchSales;
+      }
+
+      if (target > 0) {
+        progPcts.push(Math.min(120, (progBatchSales / target) * 100));
       }
     }
 
-    const pct = batchTarget > 0 ? Math.round((batchSales / batchTarget) * 100) : 0;
+    // Fair Program-Normalized Race Formula:
+    // 70% weight on average per-program target achievement + 30% weight on overall batch target %.
+    // This ensures TLs with 1 small-target program and TLs with 5+ large-target programs compete fairly.
+    const avgProgramPct = progPcts.length > 0
+      ? Math.round(progPcts.reduce((sum, v) => sum + v, 0) / progPcts.length)
+      : 0;
+    const overallPct = batchTarget > 0 ? Math.round((batchSales / batchTarget) * 100) : 0;
+    const pct = Math.round(avgProgramPct * 0.7 + Math.min(120, overallPct) * 0.3);
     const avgPerCounselor = counselors.length > 0 ? Number((todaySales / counselors.length).toFixed(1)) : 0;
 
     const firstName = tl.name.split(' ')[0];
@@ -250,9 +267,11 @@ export function calculateTlArena(today, customDb = db) {
       batch_sales: batchSales,
       batch_target: batchTarget,
       target_pct: pct,
+      avg_program_pct: avgProgramPct,
+      overall_target_pct: overallPct,
       avg_per_counselor: avgPerCounselor,
     };
-  }).sort((a, b) => b.target_pct - a.target_pct || b.today_sales - a.today_sales);
+  }).sort((a, b) => b.target_pct - a.target_pct || b.avg_per_counselor - a.avg_per_counselor || b.batch_sales - a.batch_sales);
 
   return arenaTeams.map((t, idx) => ({
     ...t,

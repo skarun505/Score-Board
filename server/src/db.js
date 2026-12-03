@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS programs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL UNIQUE,
   daily_target INTEGER NOT NULL DEFAULT 0,
+  tl_id INTEGER REFERENCES users(id),
   active INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS users (
@@ -137,6 +138,7 @@ CREATE TABLE IF NOT EXISTS uploaded_assets (
 
 `);
 
+try { db.exec('ALTER TABLE programs ADD COLUMN tl_id INTEGER REFERENCES users(id)'); } catch {}
 try { db.exec('ALTER TABLE users ADD COLUMN birthday TEXT'); } catch {}
 try { db.exec('ALTER TABLE users ADD COLUMN hire_date TEXT'); } catch {}
 try { db.exec('ALTER TABLE events ADD COLUMN batch_id INTEGER REFERENCES batches(id)'); } catch {}
@@ -208,9 +210,9 @@ export function autoHydrateInitialSeed() {
 
       // Insert parents first
       if (Array.isArray(data.programs) && data.programs.length > 0) {
-        const insProg = db.prepare('INSERT INTO programs (id, name, daily_target, active) VALUES (?, ?, ?, ?)');
+        const insProg = db.prepare('INSERT INTO programs (id, name, daily_target, tl_id, active) VALUES (?, ?, ?, ?, ?)');
         for (const p of data.programs) {
-          insProg.run(p.id, p.name, p.daily_target ?? 0, p.active ?? 1);
+          insProg.run(p.id, p.name, p.daily_target ?? 0, p.tl_id ?? null, p.active ?? 1);
         }
       }
 
