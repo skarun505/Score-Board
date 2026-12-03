@@ -5144,17 +5144,53 @@ button {
     font-size: 1.1rem !important;
   }
 
-  /* Batch Management Modal on mobile */
   .tl-batch-modal-head {
     flex-direction: column !important;
     align-items: stretch !important;
     gap: 0.65rem !important;
   }
 
-  .tl-batch-modal-head button {
+  .tl-batch-modal-head > div {
+    display: flex !important;
     width: 100% !important;
+    gap: 0.5rem !important;
+  }
+
+  .tl-batch-modal-head > div button {
+    flex: 1 !important;
+    min-height: 42px;
     justify-content: center !important;
-    padding: 0.65rem !important;
+  }
+
+  .modern-segmented-tabs {
+    padding: 0.25rem;
+    gap: 0.25rem;
+  }
+
+  .modern-tab-btn {
+    padding: 0.5rem 0.55rem;
+    font-size: 0.78rem;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.25;
+  }
+
+  .modern-modal-form input,
+  .modern-modal-form select,
+  .counselor-input,
+  .tl-batch-target-input {
+    font-size: 16px !important;
+    min-height: 42px;
+  }
+
+  .rep-table-wrap {
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    width: 100%;
+  }
+
+  .rep-table {
+    min-width: 560px;
   }
 
   .tl-batch-prog-card {
@@ -5366,17 +5402,27 @@ button {
 /* ─── Compact Smartphone (Screens <= 480px) ─── */
 @media (max-width: 480px) {
   .tl-counselor-grid {
-    grid-template-columns: 1fr !important;
-    gap: 0.75rem !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 0.55rem !important;
   }
   .tl-card-tile {
-    padding: 1rem 0.85rem !important;
+    padding: 0.85rem 0.6rem !important;
+  }
+  .counselor-header {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 0.75rem !important;
   }
   .counselor-actions {
+    width: 100%;
     overflow-x: auto;
     flex-wrap: nowrap;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
+    padding-bottom: 0.2rem;
+  }
+  .counselor-actions > * {
+    flex-shrink: 0;
   }
   .counselor-actions::-webkit-scrollbar {
     display: none;
