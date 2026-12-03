@@ -328,19 +328,24 @@ export class CloudSyncService {
         data.birthday || null, data.hire_date || null, data.active ?? 1
       ]);
     } else if (table === 'batches') {
-      await client.query(`
-        INSERT INTO batches (id, name, program_id, target, active, start_date, end_date, created_by, created_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-        ON CONFLICT (id) DO UPDATE SET
-          name = EXCLUDED.name,
-          target = EXCLUDED.target,
-          active = EXCLUDED.active,
-          start_date = EXCLUDED.start_date,
-          end_date = EXCLUDED.end_date
-      `, [
-        data.id, data.name, data.program_id, data.target || 0, data.active ?? 1,
-        data.start_date || null, data.end_date || null, data.created_by || null, data.created_at
-      ]);
+      if (op === 'DELETE') {
+        await client.query('UPDATE events SET batch_id = NULL WHERE batch_id = $1', [data.id]);
+        await client.query('DELETE FROM batches WHERE id = $1', [data.id]);
+      } else {
+        await client.query(`
+          INSERT INTO batches (id, name, program_id, target, active, start_date, end_date, created_by, created_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+          ON CONFLICT (id) DO UPDATE SET
+            name = EXCLUDED.name,
+            target = EXCLUDED.target,
+            active = EXCLUDED.active,
+            start_date = EXCLUDED.start_date,
+            end_date = EXCLUDED.end_date
+        `, [
+          data.id, data.name, data.program_id, data.target || 0, data.active ?? 1,
+          data.start_date || null, data.end_date || null, data.created_by || null, data.created_at
+        ]);
+      }
     } else if (table === 'programs') {
       await client.query(`
         INSERT INTO programs (id, name, daily_target, tl_id, active)

@@ -343,6 +343,47 @@ router.put('/batches/:id', (req, res) => {
 });
 
 /**
+ * DELETE /api/tl/batches/:id
+ * Delete a batch belonging to this TL's team programs
+ */
+router.delete('/batches/:id', (req, res) => {
+  const batchId = Number(req.params.id);
+  const b = db.prepare('SELECT * FROM batches WHERE id = ?').get(batchId);
+  if (!b) return res.status(404).json({ error: 'Batch not found.' });
+
+  if (!assertTlOwnsProgram(req, b.program_id)) {
+    return res.status(403).json({ error: 'You can only delete batches for your own team programs.' });
+  }
+
+  db.transaction(() => {
+    db.prepare('UPDATE events SET batch_id = NULL WHERE batch_id = ?').run(batchId);
+    db.prepare('DELETE FROM batches WHERE id = ?').run(batchId);
+
+    // If the deleted batch was active, promote the most recent remaining batch (if any)
+    if (b.active === 1) {
+      const latest = db.prepare('SELECT * FROM batches WHERE program_id = ? ORDER BY id DESC LIMIT 1').get(b.program_id);
+      if (latest) {
+        db.prepare('UPDATE batches SET active = 1, end_date = NULL WHERE id = ?').run(latest.id);
+        db.prepare('UPDATE programs SET daily_target = ? WHERE id = ?').run(latest.target, b.program_id);
+        queueBatchSync(latest.id);
+      }
+    }
+  })();
+
+  try {
+    cloudSync.queueMutation('batches', 'DELETE', { id: batchId });
+  } catch {}
+
+  audit(req.user.id, 'batch.delete', 'batch', batchId, { name: b.name, program_id: b.program_id });
+  refresh(req);
+
+  res.json({
+    ok: true,
+    message: `Batch "${b.name}" deleted successfully.`,
+  });
+});
+
+/**
  * POST /api/tl/programs/:id/batch-target
  * Quick-set target for program's active batch
  */

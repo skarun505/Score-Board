@@ -241,6 +241,14 @@ test('Team Leader & Advanced Counselor Features', async (t) => {
   assert.equal(editedBatch.name, 'Batch 102');
   assert.equal(editedBatch.target, 35);
 
+  // TL deletes batch
+  await request(app)
+    .delete(`/api/tl/batches/${newProgRes.body.batch_id}`)
+    .set('Authorization', `Bearer ${tlToken}`)
+    .expect(200);
+  const deletedBatch = db.prepare('SELECT * FROM batches WHERE id = ?').get(newProgRes.body.batch_id);
+  assert.equal(deletedBatch, undefined);
+
   // Cleanup created test program & batch
   db.prepare('DELETE FROM batches WHERE program_id = ?').run(newProgRes.body.id);
   db.prepare('DELETE FROM programs WHERE id = ?').run(newProgRes.body.id);

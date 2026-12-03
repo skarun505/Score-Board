@@ -1101,6 +1101,27 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
     setSaving(false);
   }
 
+  async function handleDeleteBatch(b) {
+    if (!b?.id) return;
+    if (!window.confirm(`Delete batch "${b.name}" for ${b.program_name || 'this program'}? This cannot be undone.`)) return;
+    setSaving(true);
+    setErr('');
+    setSuccess('');
+    try {
+      const res = await api(`/api/tl/batches/${b.id}`, {
+        method: 'DELETE',
+        token,
+      });
+      setSuccess(res.message);
+      setHistoryDetail(null);
+      await loadBatches();
+      onDone();
+    } catch (ex) {
+      setErr(ex.message || 'Failed to delete batch');
+    }
+    setSaving(false);
+  }
+
   // Active batches per program
   const activeBatches = batches.filter((b) => b.active === 1);
 
@@ -1394,6 +1415,15 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
                         >
                           <i className="fas fa-chart-bar" /> Details
                         </button>
+                        <button
+                          type="button"
+                          className="btn-danger small"
+                          disabled={saving}
+                          onClick={() => handleDeleteBatch(b)}
+                          title="Delete this batch"
+                        >
+                          <i className="fas fa-trash" />
+                        </button>
                       </div>
                     </div>
                   );
@@ -1476,21 +1506,34 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
                         </button>
                       </div>
                     ) : (
-                      <button
-                        type="button"
-                        className="btn-secondary small tl-btn-edit-target"
-                        onClick={() => {
-                          setEditingProgId(p.id);
-                          setEditTargetValue(String(bTarget));
-                          setEditBatchName(activeB?.name || 'Batch 1');
-                          setErr('');
-                          setSuccess('');
-                        }}
-                        title="Edit batch number/name and target"
-                      >
-                        <i className="fas fa-pen-to-square" style={{ color: '#2563eb' }}></i>
-                        <span>Edit ({activeB?.name || 'Batch 1'} · {bTarget})</span>
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn-secondary small tl-btn-edit-target"
+                          onClick={() => {
+                            setEditingProgId(p.id);
+                            setEditTargetValue(String(bTarget));
+                            setEditBatchName(activeB?.name || 'Batch 1');
+                            setErr('');
+                            setSuccess('');
+                          }}
+                          title="Edit batch number/name and target"
+                        >
+                          <i className="fas fa-pen-to-square" style={{ color: '#2563eb' }}></i>
+                          <span>Edit ({activeB?.name || 'Batch 1'} · {bTarget})</span>
+                        </button>
+                        {activeB?.id && (
+                          <button
+                            type="button"
+                            className="btn-danger small"
+                            disabled={saving}
+                            onClick={() => handleDeleteBatch({ ...activeB, program_name: p.name })}
+                            title="Delete this batch"
+                          >
+                            <i className="fas fa-trash" />
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>
