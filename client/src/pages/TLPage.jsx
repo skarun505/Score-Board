@@ -2497,7 +2497,7 @@ export default function TLPage() {
               </button>
             </div>
 
-            <div className="tl-sheet-actions-bar">
+            <div className="tl-sheet-actions-bar" style={{ flexWrap: 'wrap' }}>
               <button
                 className="tl-btn-action-pill count"
                 onClick={() => { const s = selected; setSelected(null); setCustomCountCounselor(s); }}
@@ -2508,10 +2508,47 @@ export default function TLPage() {
               <button
                 className="tl-btn-action-pill edit"
                 onClick={() => { const s = selected; setSelected(null); setEditCounselor(s); }}
-                title="Edit details"
+                title="Edit details & program"
               >
                 <i className="fas fa-pencil" /> Edit Details
               </button>
+              <select
+                value={selected.program_id || ''}
+                disabled={busy}
+                title="Quick-change counselor's assigned program"
+                style={{
+                  flex: '1 1 100%',
+                  padding: '0.5rem 0.75rem',
+                  borderRadius: '0.7rem',
+                  border: '1.5px solid #cbd5e1',
+                  fontWeight: 700,
+                  fontSize: '0.88rem',
+                  background: '#f8fafc',
+                  color: '#0f172a',
+                }}
+                onChange={async (e) => {
+                  const newPid = Number(e.target.value);
+                  if (!newPid || newPid === selected.program_id) return;
+                  setBusy(true);
+                  try {
+                    await api(`/api/tl/counselors/${selected.id}`, {
+                      method: 'PATCH',
+                      token,
+                      body: { program_id: newPid },
+                    });
+                    const progObj = programs.find((p) => p.id === newPid);
+                    setSelected((prev) => prev ? { ...prev, program_id: newPid, program_name: progObj?.name || prev.program_name } : prev);
+                    loadTeam();
+                  } catch (ex) {
+                    alert(ex.message || 'Failed to change program');
+                  }
+                  setBusy(false);
+                }}
+              >
+                {programs.map((p) => (
+                  <option key={p.id} value={p.id}>📌 Program: {p.name}</option>
+                ))}
+              </select>
             </div>
 
             <div className="tl-sheet-input-wrap">

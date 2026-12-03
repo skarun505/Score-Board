@@ -525,6 +525,10 @@ router.post('/counselors', (req, res) => {
   `).run(counselorName, code, pinHash, progId, tlId, photo_url || null);
 
   const newId = Number(r.lastInsertRowid);
+  try {
+    const createdUser = db.prepare('SELECT * FROM users WHERE id = ?').get(newId);
+    if (createdUser) cloudSync.queueMutation('users', 'UPSERT', createdUser);
+  } catch {}
   audit(req.user.id, 'counselor.create', 'user', newId, { name: counselorName, employee_code: code, tl_id: tlId });
 
   refresh(req);
@@ -578,6 +582,10 @@ router.patch('/counselors/:id', (req, res) => {
   if (sets.length === 0) return res.json(tc);
 
   db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...vals, counselorId);
+  try {
+    const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(counselorId);
+    if (updatedUser) cloudSync.queueMutation('users', 'UPSERT', updatedUser);
+  } catch {}
   audit(req.user.id, 'counselor.update', 'user', counselorId, { fields: Object.keys(req.body) });
 
   refresh(req);

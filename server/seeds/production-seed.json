@@ -104,6 +104,20 @@
       "daily_target": 6,
       "tl_id": 3,
       "active": 1
+    },
+    {
+      "id": 18,
+      "name": "IDFC Elevate",
+      "daily_target": 8,
+      "tl_id": 3,
+      "active": 1
+    },
+    {
+      "id": 19,
+      "name": "IDFC Emerging",
+      "daily_target": 8,
+      "tl_id": 3,
+      "active": 1
     }
   ],
   "users": [
@@ -373,7 +387,7 @@
       "role": "telecaller",
       "employee_code": "TC016",
       "pin_hash": "$2a$10$Ut/uXzzjk.SjyR1DYUWtLurs6ytIX67h3mx3u7lry4lSx44wqao3e",
-      "program_id": 6,
+      "program_id": 18,
       "tl_id": 3,
       "photo_url": "/uploads/21.png",
       "birthday": null,
@@ -386,7 +400,7 @@
       "role": "telecaller",
       "employee_code": "TC017",
       "pin_hash": "$2a$10$Z7eV6uH7fdRP7df6qdpDtOroMzdcJeRY0IEoAgf29TTe5kzX74KBG",
-      "program_id": 6,
+      "program_id": 18,
       "tl_id": 3,
       "photo_url": null,
       "birthday": null,
@@ -399,7 +413,7 @@
       "role": "telecaller",
       "employee_code": "TC018",
       "pin_hash": "$2a$10$aupgK7qO4P.X9QtEOkiPiOySIGop7WSjAK0h04ITnt/Mm97c.oZIK",
-      "program_id": 6,
+      "program_id": 18,
       "tl_id": 3,
       "photo_url": "/uploads/23.jpg",
       "birthday": null,
@@ -412,7 +426,7 @@
       "role": "telecaller",
       "employee_code": "TC019",
       "pin_hash": "$2a$10$ja8N2SGatyQRj5MyP5JcJujxIacQcVrsLX0/cb..qFqMSz.MVKJ/6",
-      "program_id": 6,
+      "program_id": 18,
       "tl_id": 3,
       "photo_url": "/uploads/24.jpg",
       "birthday": null,
@@ -958,6 +972,28 @@
       "end_date": null,
       "created_by": 3,
       "created_at": "2026-12-03T09:30:00.000Z"
+    },
+    {
+      "id": 18,
+      "name": "Batch 02",
+      "program_id": 18,
+      "target": 40,
+      "active": 1,
+      "start_date": "2026-12-03",
+      "end_date": null,
+      "created_by": 3,
+      "created_at": "2026-12-03T10:05:00.000Z"
+    },
+    {
+      "id": 19,
+      "name": "Batch 08",
+      "program_id": 19,
+      "target": 40,
+      "active": 1,
+      "start_date": "2026-12-03",
+      "end_date": null,
+      "created_by": 3,
+      "created_at": "2026-12-03T10:05:00.000Z"
     }
   ],
   "events": [
