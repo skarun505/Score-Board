@@ -25,8 +25,9 @@ const refresh = (req) => {
 
 function getTlProgramIds(tlId) {
   const userRows = db.prepare(`
-    SELECT DISTINCT program_id FROM users
-    WHERE active = 1 AND program_id IS NOT NULL AND (tl_id = ? OR id = ?)
+    SELECT DISTINCT u.program_id FROM users u
+    JOIN programs p ON p.id = u.program_id
+    WHERE u.active = 1 AND p.active = 1 AND u.program_id IS NOT NULL AND (u.tl_id = ? OR u.id = ?)
   `).all(tlId, tlId);
   const ownedRows = db.prepare(`
     SELECT id AS program_id FROM programs
@@ -147,12 +148,12 @@ router.post('/programs', (req, res) => {
  * List batches (scoped to TL's own programs for TLs, or all for Admin)
  */
 router.get('/batches', (req, res) => {
-  let where = '';
+  let where = 'WHERE p.active = 1';
   let params = [];
   if (req.user.role === 'tl') {
     const progIds = getTlProgramIds(req.user.id);
     if (progIds.length === 0) return res.json([]);
-    where = `WHERE b.program_id IN (${progIds.map(() => '?').join(',')})`;
+    where = `WHERE p.active = 1 AND b.program_id IN (${progIds.map(() => '?').join(',')})`;
     params = progIds;
   }
 
