@@ -86,6 +86,11 @@ router.get('/counselor/me', requireAuth(['telecaller', 'tl', 'admin']), (req, re
     : '';
   const batchScopeParams = activeBatch ? [activeBatch.id, activeCutoff] : [];
 
+  const statsWhere = activeBatch
+    ? `WHERE e.telecaller_id = ? AND e.voided = 0${batchScopeSql}`
+    : `WHERE e.telecaller_id = ? AND e.business_date = ? AND e.voided = 0`;
+  const statsParams = activeBatch ? [tcId, ...batchScopeParams] : [tcId, today];
+
   const stats = db.prepare(`
     SELECT
       COUNT(e.id) AS total_today,
@@ -98,7 +103,7 @@ router.get('/counselor/me', requireAuth(['telecaller', 'tl', 'admin']), (req, re
       COALESCE(SUM(CASE WHEN s.code = 'not_interested' THEN 1 ELSE 0 END), 0) AS not_interested_today
     FROM events e
     JOIN statuses s ON s.id = e.status_id
-    WHERE e.telecaller_id = ? AND e.business_date = ? AND e.voided = 0${batchScopeSql}`).get(tcId, today, ...batchScopeParams);
+    ${statsWhere}`).get(...statsParams);
 
   // Weekly sales for this counselor (scoped to active batch)
   const weekRow = db.prepare(`
@@ -158,8 +163,8 @@ router.get('/counselor/me', requireAuth(['telecaller', 'tl', 'admin']), (req, re
     SELECT e.id, e.created_at, e.lead_ref, s.code, s.label, s.color, s.is_sale
     FROM events e
     JOIN statuses s ON s.id = e.status_id
-    WHERE e.telecaller_id = ? AND e.business_date = ? AND e.voided = 0${batchScopeSql}
-    ORDER BY e.id DESC LIMIT 15`).all(tcId, today, ...batchScopeParams);
+    ${statsWhere}
+    ORDER BY e.id DESC LIMIT 15`).all(...statsParams);
 
   // Lifetime stats across all batches & dates
   const lifetimeStats = db.prepare(`
@@ -329,27 +334,39 @@ router.post(['/counselor/custom-count', '/counselors/custom-count', '/events/cou
   const st = db.prepare('SELECT id, code, label, is_sale FROM statuses WHERE code = ?').get(status_code);
   if (!st) return res.status(400).json({ error: 'Status not found.' });
 
-  // 1-Time Daily Rechange Safeguard
+  // 1-Time Daily Rechange Safeguard (strictly for counselors; TLs & Admins can edit multiple times)
   const existingAdj = db.prepare(`
     SELECT * FROM daily_adjustments
     WHERE telecaller_id = ? AND status_code = ? AND business_date = ?
   `).get(counselorId, status_code, today);
 
-  if (existingAdj && req.user.role !== 'admin') {
+  if (existingAdj && req.user.role === 'telecaller') {
     return res.status(400).json({
       error: `Daily value for ${st.label} has already been adjusted today (set to ${existingAdj.new_count}). ` +
-             `You can only rechange your daily count once per day. Please contact your TL or Admin for further updates.`,
+             `You can only rechange your count once per day. Please contact your TL or Admin for further updates.`,
       code: 'DAILY_RECHANGE_LIMIT_REACHED',
       already_adjusted: true,
       current_count: existingAdj.new_count,
     });
   }
 
-  const currentEvents = db.prepare(`
-    SELECT id, created_at FROM events
-    WHERE telecaller_id = ? AND status_id = ? AND business_date = ? AND voided = 0
-    ORDER BY id DESC
-  `).all(counselorId, st.id, today);
+  const activeBatch = tc.program_id
+    ? db.prepare('SELECT id, name, start_date, created_at FROM batches WHERE program_id = ? AND active = 1').get(tc.program_id)
+    : null;
+  const activeCutoff = activeBatch ? (activeBatch.created_at || activeBatch.start_date || '2000-01-01') : null;
+
+  const currentEvents = activeBatch
+    ? db.prepare(`
+        SELECT id, created_at FROM events
+        WHERE telecaller_id = ? AND status_id = ? AND voided = 0
+          AND (batch_id = ? OR (batch_id IS NULL AND created_at >= ?))
+        ORDER BY id DESC
+      `).all(counselorId, st.id, activeBatch.id, activeCutoff)
+    : db.prepare(`
+        SELECT id, created_at FROM events
+        WHERE telecaller_id = ? AND status_id = ? AND business_date = ? AND voided = 0
+        ORDER BY id DESC
+      `).all(counselorId, st.id, today);
 
   const currentCount = currentEvents.length;
   const now = new Date();
@@ -358,11 +375,11 @@ router.post(['/counselor/custom-count', '/counselors/custom-count', '/events/cou
   if (newCount > currentCount) {
     const toAdd = newCount - currentCount;
     const ins = db.prepare(`
-      INSERT INTO events (telecaller_id, program_id, tl_id, status_id, lead_ref, created_by, created_at, business_date)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO events (telecaller_id, program_id, tl_id, batch_id, status_id, lead_ref, created_by, created_at, business_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (let i = 0; i < toAdd; i++) {
-      ins.run(tc.id, tc.program_id || 1, tc.tl_id || null, st.id, `Counselor custom count (${i + 1}/${toAdd})`, req.user.id, nowIso, today);
+      ins.run(tc.id, tc.program_id || 1, tc.tl_id || null, activeBatch ? activeBatch.id : null, st.id, `Counselor custom count (${i + 1}/${toAdd})`, req.user.id, nowIso, today);
     }
   } else if (newCount < currentCount) {
     const toVoid = currentCount - newCount;

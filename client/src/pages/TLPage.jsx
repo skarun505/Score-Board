@@ -359,7 +359,7 @@ function CustomCountModal({ counselor, token, onDone, onClose }) {
         <div className="modal-header-row">
           <div className="modal-title">
             <i className="fas fa-calculator text-primary"></i>
-            <h3>Set Custom Daily Count: {counselor.name}</h3>
+            <h3>Set Batch Count: {counselor.name}</h3>
           </div>
           <button className="modal-close-btn" onClick={onClose}>×</button>
         </div>
@@ -383,7 +383,7 @@ function CustomCountModal({ counselor, token, onDone, onClose }) {
         <form onSubmit={submit} className="modern-modal-form" style={{ marginTop: '1rem' }}>
           <div className="count-stepper-box">
             <div className="stepper-label">
-              <span>Today's Total Count for <b>{currentOpt?.label}</b>:</span>
+              <span>Active Batch Total Count for <b>{currentOpt?.label}</b>:</span>
               <span className="current-sub">Current: <b>{currentOpt?.current}</b></span>
             </div>
             <div className="stepper-input-row">
@@ -413,14 +413,12 @@ function CustomCountModal({ counselor, token, onDone, onClose }) {
             </div>
           </div>
 
-          <div className={`rechange-guard-banner ${isAdjustmentUsed ? 'warn' : 'info'}`}>
-            <i className={`fas ${isAdjustmentUsed ? 'fa-lock' : 'fa-shield-halved'}`}></i>
+          <div className="rechange-guard-banner info">
+            <i className="fas fa-shield-halved"></i>
             <div>
-              <b>{isAdjustmentUsed ? '1-Time Daily Rechange Already Used Today' : '1-Time Daily Rechange Safeguard'}</b>
+              <b>Team Leader Multi-Edit Enabled</b>
               <p>
-                {isAdjustmentUsed
-                  ? 'The daily count for this status was already rechanged once today. Any additional correction requires Administrator authorization.'
-                  : 'If a count is entered incorrectly, you can rechange/correct it once per day. Ensure the entered count is accurate.'}
+                Team Leaders can update active batch counts multiple times as needed. Counselors remain limited to 1 adjustment per day.
               </p>
             </div>
           </div>
@@ -430,8 +428,8 @@ function CustomCountModal({ counselor, token, onDone, onClose }) {
 
           <div className="modal-btn-row">
             <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn-primary" disabled={busy || isAdjustmentUsed}>
-              {busy ? <><i className="fas fa-spinner fa-spin" /> Saving…</> : <><i className="fas fa-save" /> Apply Custom Count</>}
+            <button type="submit" className="btn-primary" disabled={busy}>
+              {busy ? <><i className="fas fa-spinner fa-spin" /> Saving…</> : <><i className="fas fa-save" /> Apply Batch Count</>}
             </button>
           </div>
         </form>
@@ -2435,7 +2433,7 @@ export default function TLPage() {
                       <span><b>{t.sales_today}</b> {t.sales_today === 1 ? 'Sale' : 'Sales'}</span>
                     </>
                   ) : (
-                    <span>0 Sales Today</span>
+                    <span>0 Batch Sales</span>
                   )}
                 </div>
 
@@ -2484,7 +2482,7 @@ export default function TLPage() {
                 <div>
                   <div className="tl-sheet-title">{selected.name} ({selected.employee_code})</div>
                   <div className="tl-sheet-subtitle">
-                    <span className="sales-highlight"><i className="fas fa-trophy"></i> {selected.sales_today || 0} sales today</span>
+                    <span className="sales-highlight"><i className="fas fa-trophy"></i> {selected.sales_today || 0} batch sales</span>
                     <span className="dot-sep">•</span>
                     <span>L1: <b>{selected.l1_today || 0}</b></span>
                     <span className="dot-sep">•</span>

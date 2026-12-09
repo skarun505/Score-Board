@@ -176,16 +176,21 @@ function RankBadge({ rank, total }) {
   );
 }
 
-/* ─── Weekly Progress Bar ─── */
-function WeeklyProgress({ salesWeek, programTarget }) {
-  const weekTarget = (programTarget || 0) * 6;
-  const pct = weekTarget > 0 ? Math.min(100, Math.round((salesWeek / weekTarget) * 100)) : 0;
-  const remaining = Math.max(0, weekTarget - salesWeek);
+/* ─── Active Batch / Weekly Progress Bar ─── */
+function WeeklyProgress({ salesWeek, programTarget, activeBatch, salesBatch }) {
+  const isBatchMode = !!activeBatch;
+  const currentSales = isBatchMode ? (salesBatch ?? activeBatch.my_sales ?? 0) : (salesWeek || 0);
+  const goalTarget = isBatchMode ? (activeBatch.target || programTarget || 0) : ((programTarget || 0) * 6);
+  const pct = goalTarget > 0 ? Math.min(100, Math.round((currentSales / goalTarget) * 100)) : 0;
+  const remaining = Math.max(0, goalTarget - currentSales);
   return (
     <div className="weekly-progress-card">
       <div className="weekly-progress-header">
-        <span><i className="fas fa-calendar-week" /> This Week</span>
-        <span className="weekly-sales-num">{salesWeek} <small>/ {weekTarget} target</small></span>
+        <span>
+          <i className={`fas ${isBatchMode ? 'fa-layer-group' : 'fa-calendar-week'}`} />{' '}
+          {isBatchMode ? `Active Batch · ${activeBatch.batch_name}` : 'This Week'}
+        </span>
+        <span className="weekly-sales-num">{currentSales} <small>/ {goalTarget} target</small></span>
       </div>
       <div className="weekly-bar-track">
         <div className="weekly-bar-fill" style={{ width: `${pct}%` }} />
@@ -193,8 +198,8 @@ function WeeklyProgress({ salesWeek, programTarget }) {
       <div className="weekly-progress-meta">
         <span className="weekly-pct">{pct}% achieved</span>
         {remaining > 0
-          ? <span className="weekly-rem">{remaining} more to weekly goal 🎯</span>
-          : <span className="weekly-done">Weekly goal reached! 🏆</span>
+          ? <span className="weekly-rem">{remaining} more to {isBatchMode ? 'batch' : 'weekly'} goal 🎯</span>
+          : <span className="weekly-done">{isBatchMode ? 'Batch' : 'Weekly'} goal reached! 🏆</span>
         }
       </div>
     </div>
@@ -1178,8 +1183,13 @@ export default function CounselorPage() {
         </div>
       </div>
 
-      {/* Weekly Progress */}
-      <WeeklyProgress salesWeek={stats?.sales_week || 0} programTarget={user?.program_target || 0} />
+      {/* Active Batch Progress */}
+      <WeeklyProgress
+        salesWeek={stats?.sales_week || 0}
+        programTarget={user?.program_target || 0}
+        activeBatch={batchHistory.find((b) => b.active === 1)}
+        salesBatch={stats?.sales_today || 0}
+      />
 
       {/* Today's Scoreboard Chips */}
       <section className="counselor-metrics">

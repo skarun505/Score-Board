@@ -441,27 +441,30 @@ router.get('/counselors', (req, res) => {
   const isTl = req.user.role === 'tl';
   const where = isTl ? 'AND u.tl_id = ?' : '';
   const params = isTl
-    ? [today, today, today, today, today, today, weekFrom, today, weekFrom, today, req.user.id]
-    : [today, today, today, today, today, today, weekFrom, today, weekFrom, today];
+    ? [today, weekFrom, today, req.user.id]
+    : [today, weekFrom, today];
 
   const rows = db.prepare(`
     SELECT u.id, u.name, u.employee_code, u.role, u.photo_url, u.program_id, u.tl_id, u.active,
            p.name AS program_name, p.daily_target,
            tl.name AS tl_name,
-           b.id AS active_batch_id, b.name AS active_batch_name,
-           COUNT(DISTINCT CASE WHEN e.business_date = ? THEN e.id END) AS updates_today,
-           COALESCE(SUM(CASE WHEN e.business_date = ? AND s.code = 'sale_closed' THEN 1 ELSE 0 END), 0) AS sales_today,
-           COALESCE(SUM(CASE WHEN e.business_date = ? AND s.code = 'l1_selected' THEN 1 ELSE 0 END), 0) AS l1_today,
-           COALESCE(SUM(CASE WHEN e.business_date = ? AND s.code = 'l2_selected' THEN 1 ELSE 0 END), 0) AS l2_today,
-           COALESCE(SUM(CASE WHEN e.business_date = ? AND s.code = 'interested' THEN 1 ELSE 0 END), 0) AS interested_today,
-           COALESCE(SUM(CASE WHEN e.business_date = ? AND s.code = 'follow_up' THEN 1 ELSE 0 END), 0) AS followup_today,
+           b.id AS active_batch_id, b.name AS active_batch_name, b.target AS active_batch_target,
+           COUNT(DISTINCT e.id) AS updates_today,
+           COALESCE(SUM(CASE WHEN s.code = 'sale_closed' THEN 1 ELSE 0 END), 0) AS sales_today,
+           COALESCE(SUM(CASE WHEN s.code = 'l1_selected' THEN 1 ELSE 0 END), 0) AS l1_today,
+           COALESCE(SUM(CASE WHEN s.code = 'l2_selected' THEN 1 ELSE 0 END), 0) AS l2_today,
+           COALESCE(SUM(CASE WHEN s.code = 'interested' THEN 1 ELSE 0 END), 0) AS interested_today,
+           COALESCE(SUM(CASE WHEN s.code = 'follow_up' THEN 1 ELSE 0 END), 0) AS followup_today,
            COALESCE(SUM(CASE WHEN e.business_date BETWEEN ? AND ? AND s.is_sale = 1 THEN 1 ELSE 0 END), 0) AS sales_week
     FROM users u
     LEFT JOIN programs p ON p.id = u.program_id
     LEFT JOIN users tl ON tl.id = u.tl_id
     LEFT JOIN batches b ON b.program_id = u.program_id AND b.active = 1
-    LEFT JOIN events e ON e.telecaller_id = u.id AND e.business_date BETWEEN ? AND ? AND e.voided = 0
-      AND (b.id IS NULL OR e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))
+    LEFT JOIN events e ON e.telecaller_id = u.id AND e.voided = 0
+      AND (
+        (b.id IS NOT NULL AND (e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01'))))
+        OR (b.id IS NULL AND e.business_date = ?)
+      )
     LEFT JOIN statuses s ON s.id = e.status_id
     WHERE u.role = 'telecaller' AND u.active = 1 ${where}
     GROUP BY u.id
@@ -620,29 +623,30 @@ router.post('/counselors/:id/custom-count', (req, res) => {
   const st = db.prepare('SELECT id, code, label, is_sale FROM statuses WHERE code = ?').get(status_code);
   if (!st) return res.status(400).json({ error: 'Status not found in database.' });
 
-  // 1-Time Daily Rechange Safeguard
+  // TLs and Admins can adjust custom counts multiple times (counselor-only 1-time daily limit is enforced in /api/counselor/custom-count)
   const existingAdj = db.prepare(`
     SELECT * FROM daily_adjustments
     WHERE telecaller_id = ? AND status_code = ? AND business_date = ?
   `).get(counselorId, status_code, today);
 
-  if (existingAdj && req.user.role !== 'admin') {
-    return res.status(400).json({
-      error: `Daily value for ${st.label} has already been adjusted today (set to ${existingAdj.new_count}). ` +
-             `To protect floor data integrity, counselors/TLs can rechange daily count once per day. ` +
-             `Please contact an Administrator for any further corrections.`,
-      code: 'DAILY_RECHANGE_LIMIT_REACHED',
-      already_adjusted: true,
-      current_count: existingAdj.new_count,
-    });
-  }
+  // Scope count to counselor's active batch (fallback to today only if no active batch)
+  const activeBatch = tc.program_id
+    ? db.prepare('SELECT id, name, start_date, created_at FROM batches WHERE program_id = ? AND active = 1').get(tc.program_id)
+    : null;
+  const activeCutoff = activeBatch ? (activeBatch.created_at || activeBatch.start_date || '2000-01-01') : null;
 
-  // Count current non-voided events today
-  const currentEvents = db.prepare(`
-    SELECT id, created_at FROM events
-    WHERE telecaller_id = ? AND status_id = ? AND business_date = ? AND voided = 0
-    ORDER BY id DESC
-  `).all(counselorId, st.id, today);
+  const currentEvents = activeBatch
+    ? db.prepare(`
+        SELECT id, created_at FROM events
+        WHERE telecaller_id = ? AND status_id = ? AND voided = 0
+          AND (batch_id = ? OR (batch_id IS NULL AND created_at >= ?))
+        ORDER BY id DESC
+      `).all(counselorId, st.id, activeBatch.id, activeCutoff)
+    : db.prepare(`
+        SELECT id, created_at FROM events
+        WHERE telecaller_id = ? AND status_id = ? AND business_date = ? AND voided = 0
+        ORDER BY id DESC
+      `).all(counselorId, st.id, today);
 
   const currentCount = currentEvents.length;
   const now = new Date();
@@ -651,14 +655,15 @@ router.post('/counselors/:id/custom-count', (req, res) => {
   if (newCount > currentCount) {
     const toAdd = newCount - currentCount;
     const ins = db.prepare(`
-      INSERT INTO events (telecaller_id, program_id, tl_id, status_id, lead_ref, created_by, created_at, business_date)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO events (telecaller_id, program_id, tl_id, batch_id, status_id, lead_ref, created_by, created_at, business_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (let i = 0; i < toAdd; i++) {
       ins.run(
         tc.id,
         tc.program_id,
         tc.tl_id,
+        activeBatch ? activeBatch.id : null,
         st.id,
         `Custom count (${i + 1}/${toAdd})`,
         req.user.id,

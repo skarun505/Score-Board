@@ -58,15 +58,29 @@ test('Team Leader & Advanced Counselor Features', async (t) => {
   `).get(newCounselorId, today).c;
   assert.equal(salesTodayCount, 3, 'Event count should match 3');
 
-  // 5. 1-Time Daily Rechange Safeguard:
-  // Rechanging once more (second time on same day) must be rejected with 400
+  // 5. TL Multi-Edit Custom Count & Cross-Day Batch Persistence:
+  // TLs can rechange custom count multiple times on the same day
   const countRes2 = await request(app)
     .post(`/api/tl/counselors/${newCounselorId}/custom-count`)
     .set('Authorization', `Bearer ${tlToken}`)
     .send({ status_code: 'sale_closed', count: 4 })
-    .expect(400);
+    .expect(200);
 
-  assert.equal(countRes2.body.code, 'DAILY_RECHANGE_LIMIT_REACHED');
+  assert.equal(countRes2.body.new_count, 4);
+  assert.equal(countRes2.body.old_count, 3);
+
+  // Simulate an older-date event in the active batch and verify GET /api/tl/counselors shows batch-wise total
+  db.prepare(`
+    UPDATE events SET business_date = '2026-11-01'
+    WHERE id = (SELECT id FROM events WHERE telecaller_id = ? AND voided = 0 ORDER BY id ASC LIMIT 1)
+  `).run(newCounselorId);
+
+  const counselorsRes = await request(app)
+    .get('/api/tl/counselors')
+    .set('Authorization', `Bearer ${tlToken}`)
+    .expect(200);
+  const updatedCounselorCard = counselorsRes.body.find((c) => c.id === newCounselorId);
+  assert.equal(updatedCounselorCard.sales_today, 4, 'Active batch sales should include prior business dates');
 
   // 6. TL Report Summary
   const repRes = await request(app)
