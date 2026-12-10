@@ -63,7 +63,9 @@ router.get('/programs', (req, res) => {
       SELECT p.id, p.name, p.daily_target,
              b.id AS batch_id, b.name AS batch_name, b.target AS batch_target, b.active AS batch_active
       FROM programs p
-      LEFT JOIN batches b ON b.program_id = p.id AND b.active = 1
+      LEFT JOIN batches b ON b.id = (
+        SELECT id FROM batches WHERE program_id = p.id AND active = 1 ORDER BY id DESC LIMIT 1
+      )
       WHERE p.active = 1 AND p.id IN (${placeholders})
       ORDER BY p.name
     `).all(...progIds);
@@ -74,7 +76,9 @@ router.get('/programs', (req, res) => {
     SELECT p.id, p.name, p.daily_target,
            b.id AS batch_id, b.name AS batch_name, b.target AS batch_target, b.active AS batch_active
     FROM programs p
-    LEFT JOIN batches b ON b.program_id = p.id AND b.active = 1
+    LEFT JOIN batches b ON b.id = (
+      SELECT id FROM batches WHERE program_id = p.id AND active = 1 ORDER BY id DESC LIMIT 1
+    )
     WHERE p.active = 1
     ORDER BY p.name
   `).all();
@@ -140,6 +144,43 @@ router.post('/programs', (req, res) => {
     batch_name: bName,
     target: batchTarget,
     message: `Program "${progName}" (${bName}, Target: ${batchTarget}) created successfully!`,
+  });
+});
+
+/**
+ * DELETE /api/tl/programs/:id
+ * Deactivate/remove a program from TL's active team (preserves historical events & batches)
+ */
+router.delete('/programs/:id', (req, res) => {
+  const progId = Number(req.params.id);
+  const prog = db.prepare('SELECT * FROM programs WHERE id = ?').get(progId);
+  if (!prog) return res.status(404).json({ error: 'Program not found.' });
+
+  if (!assertTlOwnsProgram(req, progId)) {
+    return res.status(403).json({ error: 'You can only remove programs belonging to your own team.' });
+  }
+
+  const today = businessDate();
+  const activeBatchesToDeactivate = db.prepare('SELECT id FROM batches WHERE program_id = ? AND active = 1').all(progId);
+
+  db.transaction(() => {
+    db.prepare('UPDATE programs SET active = 0 WHERE id = ?').run(progId);
+    db.prepare('UPDATE batches SET active = 0, end_date = COALESCE(end_date, ?) WHERE program_id = ? AND active = 1')
+      .run(today, progId);
+  })();
+
+  try {
+    const updatedProg = db.prepare('SELECT * FROM programs WHERE id = ?').get(progId);
+    if (updatedProg) cloudSync.queueMutation('programs', 'UPSERT', updatedProg);
+  } catch {}
+  activeBatchesToDeactivate.forEach((b) => queueBatchSync(b.id));
+
+  audit(req.user.id, 'program.delete', 'program', progId, { name: prog.name });
+  refresh(req);
+
+  res.json({
+    ok: true,
+    message: `Program "${prog.name}" removed from active programs.`,
   });
 });
 
@@ -262,11 +303,25 @@ router.post('/batches', (req, res) => {
     return res.status(403).json({ error: 'You can only create batches for your own team programs.' });
   }
 
-  const prog = db.prepare('SELECT id, name FROM programs WHERE id = ?').get(program_id);
+  const prog = db.prepare('SELECT id, name FROM programs WHERE id = ? AND active = 1').get(program_id);
   if (!prog) return res.status(404).json({ error: 'Program not found.' });
+
+  const cleanName = name.trim();
+  const dupBatch = db.prepare(`
+    SELECT id FROM batches
+    WHERE program_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?))
+  `).get(program_id, cleanName);
+  if (dupBatch) {
+    return res.status(409).json({
+      error: `Batch "${cleanName}" already exists for ${prog.name}. Please edit the existing batch or choose a new batch name.`,
+    });
+  }
 
   const today = businessDate();
   const nowIso = new Date().toISOString();
+  const deactivatedIds = set_active
+    ? db.prepare('SELECT id FROM batches WHERE program_id = ? AND active = 1').all(program_id).map((r) => r.id)
+    : [];
 
   if (set_active) {
     db.prepare('UPDATE batches SET active = 0, end_date = COALESCE(end_date, ?) WHERE program_id = ? AND active = 1')
@@ -277,9 +332,10 @@ router.post('/batches', (req, res) => {
   const r = db.prepare(`
     INSERT INTO batches (name, program_id, target, active, start_date, created_by, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(name.trim(), program_id, batchTarget, set_active ? 1 : 0, today, req.user.id, nowIso);
+  `).run(cleanName, program_id, batchTarget, set_active ? 1 : 0, today, req.user.id, nowIso);
 
   const newBatchId = Number(r.lastInsertRowid);
+  deactivatedIds.forEach((id) => queueBatchSync(id));
   queueBatchSync(newBatchId);
 
   audit(req.user.id, 'batch.create', 'batch', newBatchId, {
@@ -318,6 +374,20 @@ router.put('/batches/:id', (req, res) => {
   const newActive = active !== undefined ? (active ? 1 : 0) : b.active;
   const today = businessDate();
 
+  if (newName) {
+    const dupBatch = db.prepare(`
+      SELECT id FROM batches
+      WHERE program_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?)) AND id != ?
+    `).get(b.program_id, newName, batchId);
+    if (dupBatch) {
+      return res.status(409).json({ error: `Batch "${newName}" already exists for this program.` });
+    }
+  }
+
+  const deactivatedIds = (newActive === 1 && b.active !== 1)
+    ? db.prepare('SELECT id FROM batches WHERE program_id = ? AND active = 1 AND id != ?').all(b.program_id, batchId).map((r) => r.id)
+    : [];
+
   if (newActive === 1 && b.active !== 1) {
     db.prepare('UPDATE batches SET active = 0, end_date = COALESCE(end_date, ?) WHERE program_id = ? AND active = 1')
       .run(today, b.program_id);
@@ -333,6 +403,7 @@ router.put('/batches/:id', (req, res) => {
     db.prepare('UPDATE programs SET daily_target = ? WHERE id = ?').run(newTarget, b.program_id);
   }
 
+  deactivatedIds.forEach((id) => queueBatchSync(id));
   queueBatchSync(batchId);
   audit(req.user.id, 'batch.update', 'batch', batchId, { target: newTarget, name: newName, active: newActive });
   refresh(req);
@@ -408,6 +479,15 @@ router.post('/programs/:id/batch-target', (req, res) => {
   const today = businessDate();
 
   if (activeBatch) {
+    if (batch_name && batch_name.trim()) {
+      const dupBatch = db.prepare(`
+        SELECT id FROM batches
+        WHERE program_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?)) AND id != ?
+      `).get(progId, batch_name.trim(), activeBatch.id);
+      if (dupBatch) {
+        return res.status(409).json({ error: `Batch "${batch_name.trim()}" already exists for ${prog.name}.` });
+      }
+    }
     db.prepare('UPDATE batches SET target = ?, name = COALESCE(?, name) WHERE id = ?')
       .run(newTarget, batch_name ? batch_name.trim() : null, activeBatch.id);
     queueBatchSync(activeBatch.id);

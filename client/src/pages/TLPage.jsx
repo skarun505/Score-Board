@@ -995,6 +995,17 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
   const [setActive, setSetActive] = useState(true);
   const [saving, setSaving] = useState(false);
 
+  function suggestNextBatchName(progId, batchList = batches) {
+    const active = batchList.find((b) => String(b.program_id) === String(progId) && b.active === 1);
+    const baseName = active?.name || '';
+    const match = baseName.match(/^(.*?)(\d+)\s*$/);
+    if (match) {
+      const nextNum = String(Number(match[2]) + 1).padStart(match[2].length, '0');
+      return `${match[1]}${nextNum}`;
+    }
+    return 'Batch 2';
+  }
+
   async function loadBatches() {
     setLoading(true);
     try {
@@ -1008,13 +1019,17 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
 
   useEffect(() => {
     loadBatches();
-    if (programs.length > 0) {
+  }, []);
+
+  useEffect(() => {
+    if (!selectedProgId && programs.length > 0) {
       setSelectedProgId(programs[0].id);
     }
-  }, [programs]);
+  }, [programs, selectedProgId]);
 
   async function handleCreate(e) {
     e.preventDefault();
+    if (saving) return;
     if (!selectedProgId || !batchName.trim()) {
       setErr('Please select a program and enter a batch name');
       return;
@@ -1046,6 +1061,7 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
 
   async function handleCreateProgram(e) {
     e.preventDefault();
+    if (saving) return;
     if (!newProgName.trim()) {
       setErr('Please enter a program name');
       return;
@@ -1076,6 +1092,7 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
   }
 
   async function handleQuickTargetSave(progId) {
+    if (saving) return;
     if (!editTargetValue || isNaN(Number(editTargetValue))) return;
     setSaving(true);
     setErr('');
@@ -1099,7 +1116,7 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
   }
 
   async function handleDeleteBatch(b) {
-    if (!b?.id) return;
+    if (saving || !b?.id) return;
     if (!window.confirm(`Delete batch "${b.name}" for ${b.program_name || 'this program'}? This cannot be undone.`)) return;
     setSaving(true);
     setErr('');
@@ -1119,7 +1136,29 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
     setSaving(false);
   }
 
-  // Active batches per program
+  async function handleDeleteProgram(p) {
+    if (saving || !p?.id) return;
+    if (!window.confirm(`Remove program "${p.name}" from your active team? Historical sales data will be preserved.`)) return;
+    setSaving(true);
+    setErr('');
+    setSuccess('');
+    try {
+      const res = await api(`/api/tl/programs/${p.id}`, {
+        method: 'DELETE',
+        token,
+      });
+      setSuccess(res.message);
+      setEditingProgId(null);
+      await loadBatches();
+      onDone();
+    } catch (ex) {
+      setErr(ex.message || 'Failed to remove program');
+    }
+    setSaving(false);
+  }
+
+  // Deduplicated active programs & active batches
+  const uniquePrograms = Array.from(new Map(programs.map((p) => [p.id, p])).values());
   const activeBatches = batches.filter((b) => b.active === 1);
 
   return (
@@ -1148,7 +1187,14 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
             <button
               type="button"
               className="btn-primary small"
-              onClick={() => { setShowCreate(!showCreate); setShowCreateProg(false); setErr(''); setSuccess(''); }}
+              onClick={() => {
+                const nextOpen = !showCreate;
+                setShowCreate(nextOpen);
+                setShowCreateProg(false);
+                setErr('');
+                setSuccess('');
+                if (nextOpen && selectedProgId) setBatchName(suggestNextBatchName(selectedProgId));
+              }}
             >
               <i className={`fas ${showCreate ? 'fa-minus' : 'fa-plus'}`}></i> {showCreate ? 'Close' : 'New Batch'}
             </button>
@@ -1216,10 +1262,14 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
                 <label>Program</label>
                 <select
                   value={selectedProgId}
-                  onChange={(e) => setSelectedProgId(e.target.value)}
+                  onChange={(e) => {
+                    const pid = e.target.value;
+                    setSelectedProgId(pid);
+                    setBatchName(suggestNextBatchName(pid));
+                  }}
                   required
                 >
-                  {programs.map((p) => (
+                  {uniquePrograms.map((p) => (
                     <option key={p.id} value={p.id}>{p.name}</option>
                   ))}
                 </select>
@@ -1435,7 +1485,7 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
               <span style={{ fontSize: '0.8rem', color: '#64748b' }}>Click target to quickly edit</span>
             </div>
 
-            {programs.map((p) => {
+            {uniquePrograms.map((p) => {
               const activeB = batches.find((b) => b.program_id === p.id && b.active === 1);
               const bSales = activeB ? activeB.sales : 0;
               const bTarget = activeB ? activeB.target : (p.daily_target || 50);
@@ -1530,6 +1580,16 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
                             <i className="fas fa-trash" />
                           </button>
                         )}
+                        <button
+                          type="button"
+                          className="btn-danger small"
+                          style={{ background: '#fff1f2', color: '#be123c', border: '1px solid #fecdd3' }}
+                          disabled={saving}
+                          onClick={() => handleDeleteProgram(p)}
+                          title={`Remove program ${p.name}`}
+                        >
+                          <i className="fas fa-folder-minus" /> Remove Program
+                        </button>
                       </div>
                     )}
                   </div>

@@ -211,11 +211,7 @@ export default function TVPage() {
     });
     s.on('disconnect', () => setOnline(false));
     s.on('snapshot', (d) => {
-      if (d.build_version) {
-        if (buildVersionRef.current && buildVersionRef.current !== d.build_version) {
-          window.location.reload();
-          return;
-        }
+      if (d.build_version && !buildVersionRef.current) {
         buildVersionRef.current = d.build_version;
       }
       settingsRef.current = d.settings || {};

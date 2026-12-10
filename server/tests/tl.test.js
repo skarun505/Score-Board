@@ -255,6 +255,13 @@ test('Team Leader & Advanced Counselor Features', async (t) => {
   assert.equal(editedBatch.name, 'Batch 102');
   assert.equal(editedBatch.target, 35);
 
+  // Duplicate batch name for same program must be rejected with 409
+  await request(app)
+    .post('/api/tl/batches')
+    .set('Authorization', `Bearer ${tlToken}`)
+    .send({ program_id: newProgRes.body.id, name: 'batch 102', target: 40 })
+    .expect(409);
+
   // TL deletes batch
   await request(app)
     .delete(`/api/tl/batches/${newProgRes.body.batch_id}`)
@@ -262,6 +269,14 @@ test('Team Leader & Advanced Counselor Features', async (t) => {
     .expect(200);
   const deletedBatch = db.prepare('SELECT * FROM batches WHERE id = ?').get(newProgRes.body.batch_id);
   assert.equal(deletedBatch, undefined);
+
+  // TL removes program (deactivates program while preserving row)
+  await request(app)
+    .delete(`/api/tl/programs/${newProgRes.body.id}`)
+    .set('Authorization', `Bearer ${tlToken}`)
+    .expect(200);
+  const removedProg = db.prepare('SELECT active FROM programs WHERE id = ?').get(newProgRes.body.id);
+  assert.equal(removedProg.active, 0);
 
   // Cleanup created test program & batch
   db.prepare('DELETE FROM batches WHERE program_id = ?').run(newProgRes.body.id);
