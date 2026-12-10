@@ -255,8 +255,18 @@ export class CloudSyncService {
       try {
         while (this.queue.length > 0) {
           const item = this.queue[0];
-          await this.executeMutationOnCloud(client, item.table, item.op, item.data);
-          this.queue.shift(); // remove only upon success
+          try {
+            await this.executeMutationOnCloud(client, item.table, item.op, item.data);
+            this.queue.shift(); // remove upon success
+          } catch (itemErr) {
+            const isTransient = !itemErr.code || ['ECONNREFUSED', 'ETIMEDOUT', 'ENETUNREACH', 'ECONNRESET', '57P01', '57P03'].includes(itemErr.code);
+            if (isTransient) {
+              throw itemErr; // keep in queue and retry on next interval
+            }
+            console.error(`⚠️ [CloudSync] Dropping non-retryable mutation (${item.table}/${item.op}):`, itemErr.message);
+            this.lastError = itemErr.message;
+            this.queue.shift(); // avoid permanently deadlocking the queue
+          }
         }
         this.connected = true;
         this.lastError = null;
@@ -280,6 +290,8 @@ export class CloudSyncService {
         INSERT INTO events (id, telecaller_id, program_id, tl_id, status_id, batch_id, lead_ref, created_by, created_at, business_date, voided, voided_by, voided_at, void_reason)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
         ON CONFLICT (id) DO UPDATE SET
+          program_id = EXCLUDED.program_id,
+          batch_id = EXCLUDED.batch_id,
           voided = EXCLUDED.voided,
           voided_by = EXCLUDED.voided_by,
           voided_at = EXCLUDED.voided_at,
@@ -337,6 +349,7 @@ export class CloudSyncService {
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
           ON CONFLICT (id) DO UPDATE SET
             name = EXCLUDED.name,
+            program_id = EXCLUDED.program_id,
             target = EXCLUDED.target,
             active = EXCLUDED.active,
             start_date = EXCLUDED.start_date,

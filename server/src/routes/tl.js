@@ -50,6 +50,15 @@ function queueBatchSync(batchId) {
   }
 }
 
+function queueProgramSync(programId) {
+  try {
+    const row = db.prepare('SELECT * FROM programs WHERE id = ?').get(programId);
+    if (row) cloudSync.queueMutation('programs', 'UPSERT', row);
+  } catch {
+    // CloudSync optional
+  }
+}
+
 /**
  * GET /api/tl/programs
  * List active programs (scoped to TL's own programs for TLs, or all for Admin)
@@ -99,8 +108,8 @@ router.post('/programs', (req, res) => {
     return res.status(400).json({ error: 'Target must be a non-negative number.' });
   }
 
-  const existing = db.prepare('SELECT id FROM programs WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))').get(progName);
-  if (existing) {
+  const existing = db.prepare('SELECT id, active FROM programs WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))').get(progName);
+  if (existing && existing.active === 1) {
     return res.status(409).json({ error: `Program "${progName}" already exists.` });
   }
 
@@ -109,11 +118,18 @@ router.post('/programs', (req, res) => {
   const today = businessDate();
   const nowIso = new Date().toISOString();
 
-  const pRes = db.prepare(`
-    INSERT INTO programs (name, daily_target, tl_id, active)
-    VALUES (?, ?, ?, 1)
-  `).run(progName, batchTarget, ownerTlId);
-  const newProgId = Number(pRes.lastInsertRowid);
+  let newProgId;
+  if (existing && existing.active === 0) {
+    db.prepare('UPDATE programs SET name = ?, daily_target = ?, tl_id = COALESCE(?, tl_id), active = 1 WHERE id = ?')
+      .run(progName, batchTarget, ownerTlId, existing.id);
+    newProgId = existing.id;
+  } else {
+    const pRes = db.prepare(`
+      INSERT INTO programs (name, daily_target, tl_id, active)
+      VALUES (?, ?, ?, 1)
+    `).run(progName, batchTarget, ownerTlId);
+    newProgId = Number(pRes.lastInsertRowid);
+  }
 
   const bRes = db.prepare(`
     INSERT INTO batches (name, program_id, target, active, start_date, created_by, created_at)
@@ -337,6 +353,7 @@ router.post('/batches', (req, res) => {
   const newBatchId = Number(r.lastInsertRowid);
   deactivatedIds.forEach((id) => queueBatchSync(id));
   queueBatchSync(newBatchId);
+  if (set_active) queueProgramSync(program_id);
 
   audit(req.user.id, 'batch.create', 'batch', newBatchId, {
     program: prog.name,
@@ -405,6 +422,7 @@ router.put('/batches/:id', (req, res) => {
 
   deactivatedIds.forEach((id) => queueBatchSync(id));
   queueBatchSync(batchId);
+  if (newActive === 1) queueProgramSync(b.program_id);
   audit(req.user.id, 'batch.update', 'batch', batchId, { target: newTarget, name: newName, active: newActive });
   refresh(req);
 
@@ -438,6 +456,7 @@ router.delete('/batches/:id', (req, res) => {
         db.prepare('UPDATE batches SET active = 1, end_date = NULL WHERE id = ?').run(latest.id);
         db.prepare('UPDATE programs SET daily_target = ? WHERE id = ?').run(latest.target, b.program_id);
         queueBatchSync(latest.id);
+        queueProgramSync(b.program_id);
       }
     }
   })();
@@ -501,6 +520,7 @@ router.post('/programs/:id/batch-target', (req, res) => {
   }
 
   db.prepare('UPDATE programs SET daily_target = ? WHERE id = ?').run(newTarget, progId);
+  queueProgramSync(progId);
   audit(req.user.id, 'program.target_set', 'program', progId, { target: newTarget });
   refresh(req);
 
@@ -762,6 +782,8 @@ router.post('/counselors/:id/custom-count', (req, res) => {
     `);
     eventsToVoid.forEach((ev) => {
       upd.run(req.user.id, nowIso, `Rechanged custom count to ${newCount}`, ev.id);
+      const updatedEv = db.prepare('SELECT * FROM events WHERE id = ?').get(ev.id);
+      if (updatedEv) cloudSync.queueMutation('events', 'UPDATE', updatedEv);
     });
   }
 
@@ -772,11 +794,15 @@ router.post('/counselors/:id/custom-count', (req, res) => {
       SET old_count = ?, new_count = ?, adjusted_by = ?, created_at = ?
       WHERE id = ?
     `).run(currentCount, newCount, req.user.id, nowIso, existingAdj.id);
+    const updatedAdj = db.prepare('SELECT * FROM daily_adjustments WHERE id = ?').get(existingAdj.id);
+    if (updatedAdj) cloudSync.queueMutation('daily_adjustments', 'UPDATE', updatedAdj);
   } else {
-    db.prepare(`
+    const info = db.prepare(`
       INSERT INTO daily_adjustments (telecaller_id, status_code, business_date, adjusted_by, old_count, new_count, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(counselorId, status_code, today, req.user.id, currentCount, newCount, nowIso);
+    const createdAdj = db.prepare('SELECT * FROM daily_adjustments WHERE id = ?').get(info.lastInsertRowid);
+    if (createdAdj) cloudSync.queueMutation('daily_adjustments', 'INSERT', createdAdj);
   }
 
   audit(req.user.id, 'custom_count.set', 'counselor', counselorId, {

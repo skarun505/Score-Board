@@ -391,6 +391,8 @@ router.post(['/counselor/custom-count', '/counselors/custom-count', '/events/cou
     `);
     eventsToVoid.forEach((ev) => {
       upd.run(req.user.id, nowIso, `Rechanged custom count to ${newCount}`, ev.id);
+      const updatedEv = db.prepare('SELECT * FROM events WHERE id = ?').get(ev.id);
+      if (updatedEv) cloudSync.queueMutation('events', 'UPDATE', updatedEv);
     });
   }
 

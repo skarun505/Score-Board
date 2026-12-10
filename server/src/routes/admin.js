@@ -49,9 +49,12 @@ router.post('/users', (req, res, next) => {
       VALUES (?,?,?,?,?,?,?,?,?)`
     ).run(name, role, String(employee_code).trim(), pin ? bcrypt.hashSync(String(pin), 10) : null,
           program_id ? Number(program_id) : null, tl_id ? Number(tl_id) : null, photo_url, birthday || null, hire_date || null);
-    audit(req.user.id, 'user.create', 'user', Number(r.lastInsertRowid), { name, role, employee_code });
+    const newUserId = Number(r.lastInsertRowid);
+    const createdUser = db.prepare('SELECT * FROM users WHERE id = ?').get(newUserId);
+    if (createdUser) cloudSync.queueMutation('users', 'UPSERT', createdUser);
+    audit(req.user.id, 'user.create', 'user', newUserId, { name, role, employee_code });
     refresh(req);
-    res.status(201).json({ id: Number(r.lastInsertRowid) });
+    res.status(201).json({ id: newUserId });
   } catch (e) { next(e); }
 });
 
@@ -71,6 +74,8 @@ router.patch('/users/:id', (req, res, next) => {
     }
     if (!sets.length) throw new HttpError(400, 'Nothing to update');
     db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...vals, req.params.id);
+    const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+    if (updatedUser) cloudSync.queueMutation('users', 'UPSERT', updatedUser);
     audit(req.user.id, 'user.update', 'user', Number(req.params.id), { fields: Object.keys(req.body) });
     refresh(req);
     res.json({ ok: true });
@@ -179,6 +184,10 @@ function patchTable(table, allowed) {
       }
       if (!sets.length) throw new HttpError(400, 'Nothing to update');
       db.prepare(`UPDATE ${table} SET ${sets.join(', ')} WHERE id = ?`).run(...vals, req.params.id);
+      if (table === 'programs') {
+        const updatedProg = db.prepare('SELECT * FROM programs WHERE id = ?').get(req.params.id);
+        if (updatedProg) cloudSync.queueMutation('programs', 'UPSERT', updatedProg);
+      }
       audit(req.user.id, `${table}.update`, table, Number(req.params.id), req.body);
       refresh(req);
       res.json({ ok: true });
@@ -192,9 +201,12 @@ router.post('/programs', (req, res, next) => {
     const { name, daily_target = 0 } = req.body || {};
     if (!name) throw new HttpError(400, 'name is required');
     const r = db.prepare('INSERT INTO programs (name, daily_target) VALUES (?,?)').run(name, Number(daily_target) || 0);
-    audit(req.user.id, 'programs.create', 'programs', Number(r.lastInsertRowid), { name });
+    const newProgId = Number(r.lastInsertRowid);
+    const createdProg = db.prepare('SELECT * FROM programs WHERE id = ?').get(newProgId);
+    if (createdProg) cloudSync.queueMutation('programs', 'UPSERT', createdProg);
+    audit(req.user.id, 'programs.create', 'programs', newProgId, { name });
     refresh(req);
-    res.status(201).json({ id: Number(r.lastInsertRowid) });
+    res.status(201).json({ id: newProgId });
   } catch (e) { next(e); }
 });
 router.patch('/programs/:id', patchTable('programs', ['name', 'daily_target', 'active']));
@@ -238,7 +250,10 @@ const SETTING_KEYS = [
 router.put('/settings', (req, res) => {
   const up = db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
   for (const k of SETTING_KEYS) {
-    if (k in req.body) up.run(k, String(req.body[k]));
+    if (k in req.body) {
+      up.run(k, String(req.body[k]));
+      cloudSync.queueMutation('settings', 'UPSERT', { key: k, value: String(req.body[k]) });
+    }
   }
   audit(req.user.id, 'settings.update', 'settings', null, req.body);
   refresh(req);
