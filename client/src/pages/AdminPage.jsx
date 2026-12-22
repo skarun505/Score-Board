@@ -525,6 +525,9 @@ export default function AdminPage() {
           <a href="/tl" target="_blank" rel="noreferrer" className="admin-link-btn">
             <i className="fas fa-mobile-screen"></i> TL Kiosk
           </a>
+          <a href="/finance" target="_blank" rel="noreferrer" className="admin-link-btn" style={{ background: '#ecfdf5', color: '#059669', borderColor: '#a7f3d0' }}>
+            <i className="fas fa-vault"></i> Finance Portal
+          </a>
           <button className="admin-link-btn logout" onClick={logout}>
             <i className="fas fa-power-off"></i> Sign Out
           </button>
@@ -1874,6 +1877,7 @@ export default function AdminPage() {
                 <select name="role" required>
                   <option value="telecaller">Telecaller</option>
                   <option value="tl">Team Leader (TL)</option>
+                  <option value="finance">Finance Team</option>
                   <option value="admin">Administrator</option>
                 </select>
               </div>
@@ -1959,6 +1963,7 @@ export default function AdminPage() {
                 <select name="role" defaultValue={editingItem.role}>
                   <option value="telecaller">Telecaller</option>
                   <option value="tl">Team Leader (TL)</option>
+                  <option value="finance">Finance Team</option>
                   <option value="admin">Administrator</option>
                 </select>
               </div>

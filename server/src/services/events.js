@@ -77,7 +77,7 @@ export function getEventView(id) {
   };
 }
 
-export function recordEvent({ actor, telecallerId, statusCode, leadRef, confirmDuplicate }) {
+export function recordEvent({ actor, telecallerId, statusCode, leadRef, confirmDuplicate, programId, leadSource }) {
   const tc = db.prepare(
     `SELECT * FROM users WHERE id = ? AND role = 'telecaller' AND active = 1`
   ).get(telecallerId);
@@ -85,6 +85,18 @@ export function recordEvent({ actor, telecallerId, statusCode, leadRef, confirmD
   if (!tc.program_id || !tc.tl_id) throw new HttpError(400, 'Telecaller has no program or TL assigned');
   if (actor.role === 'tl' && tc.tl_id !== actor.id) throw new HttpError(403, 'Not your team member');
   if (actor.role === 'telecaller' && tc.id !== actor.id) throw new HttpError(403, 'You can only record activity for yourself');
+
+  let targetProgramId = tc.program_id;
+  if (programId && Number(programId) !== tc.program_id) {
+    const pid = Number(programId);
+    const hasMapping = db.prepare('SELECT 1 FROM user_programs WHERE user_id = ? AND program_id = ?').get(tc.id, pid);
+    if (!hasMapping && actor.role === 'telecaller') {
+      throw new HttpError(403, 'You are not assigned to this program.');
+    }
+    const progExists = db.prepare('SELECT id FROM programs WHERE id = ? AND active = 1').get(pid);
+    if (!progExists) throw new HttpError(400, 'Selected program not found');
+    targetProgramId = pid;
+  }
 
   const st = db.prepare(`SELECT * FROM statuses WHERE code = ? AND active = 1`).get(statusCode);
   if (!st) throw new HttpError(400, 'Unknown status');
@@ -100,16 +112,17 @@ export function recordEvent({ actor, telecallerId, statusCode, leadRef, confirmD
     }
   }
 
-  const activeBatch = db.prepare('SELECT id, name, target FROM batches WHERE program_id = ? AND active = 1').get(tc.program_id);
+  const activeBatch = db.prepare('SELECT id, name, target, start_date, created_at FROM batches WHERE program_id = ? AND active = 1').get(targetProgramId);
   const batchId = activeBatch?.id || null;
+  const cleanLeadSource = leadSource === 'channel_partner' ? 'channel_partner' : 'direct';
 
   const now = new Date();
   const info = db.prepare(`
-    INSERT INTO events (telecaller_id, program_id, tl_id, status_id, lead_ref, created_by, created_at, business_date, batch_id)
-    VALUES (?,?,?,?,?,?,?,?,?)`
-  ).run(tc.id, tc.program_id, tc.tl_id, st.id, leadRef || null, actor.id, now.toISOString(), businessDate(now), batchId);
+    INSERT INTO events (telecaller_id, program_id, tl_id, status_id, lead_ref, lead_source, created_by, created_at, business_date, batch_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`
+  ).run(tc.id, targetProgramId, tc.tl_id, st.id, leadRef || null, cleanLeadSource, actor.id, now.toISOString(), businessDate(now), batchId);
   const id = Number(info.lastInsertRowid);
-  audit(actor.id, 'event.create', 'event', id, { telecaller: tc.name, status: st.code });
+  audit(actor.id, 'event.create', 'event', id, { telecaller: tc.name, status: st.code, program_id: targetProgramId, lead_source: cleanLeadSource });
 
   // Tier 2 Cloud PostgreSQL Write-Through Replication
   try {
@@ -117,7 +130,31 @@ export function recordEvent({ actor, telecallerId, statusCode, leadRef, confirmD
     if (createdRecord) cloudSync.queueMutation('events', 'INSERT', createdRecord);
   } catch {}
 
-  return { id, milestone: st.is_sale ? detectMilestone(tc.program_id) : null };
+  let slabUnlocked = null;
+  if (st.is_sale && activeBatch) {
+    const cutoff = activeBatch.created_at || activeBatch.start_date || '2000-01-01';
+    const batchSalesCount = db.prepare(`
+      SELECT COUNT(*) AS cnt FROM events e JOIN statuses s ON s.id = e.status_id
+      WHERE e.telecaller_id = ? AND e.program_id = ? AND e.voided = 0 AND s.is_sale = 1
+        AND (e.batch_id = ? OR (e.batch_id IS NULL AND e.created_at >= ?))
+    `).get(tc.id, targetProgramId, activeBatch.id, cutoff)?.cnt || 0;
+    const unlockedRow = db.prepare(`
+      SELECT label, rate_per_sale FROM program_incentive_slabs
+      WHERE program_id = ? AND calc_type = 'per_admission' AND min_count = ? AND rate_per_sale > 0
+      LIMIT 1
+    `).get(targetProgramId, batchSalesCount);
+    if (unlockedRow) {
+      const prog = db.prepare('SELECT name FROM programs WHERE id = ?').get(targetProgramId);
+      slabUnlocked = {
+        counselor_name: tc.name,
+        photo_url: tc.photo_url || null,
+        program_name: prog?.name || '',
+        slab_label: unlockedRow.label || `Tier ${batchSalesCount}+`,
+      };
+    }
+  }
+
+  return { id, milestone: st.is_sale ? detectMilestone(targetProgramId) : null, slabUnlocked };
 }
 
 export function voidEvent(actor, id, reason) {

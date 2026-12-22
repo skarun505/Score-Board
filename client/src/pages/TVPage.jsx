@@ -107,6 +107,7 @@ export default function TVPage() {
   const [now, setNow] = useState(Date.now());
   const [celebration, setCelebration] = useState(null);
   const [wheelCelebration, setWheelCelebration] = useState(null);
+  const [slabCelebration, setSlabCelebration] = useState(null);
   const [soundReady, setSoundReady] = useState(isUnlocked());
   const buildVersionRef = useRef(null);
   const [tvSlideMode, setTvSlideMode] = useState('champion'); // 'champion' | 'arena'
@@ -186,7 +187,7 @@ export default function TVPage() {
       const winningSound = tlSound || lastEvent?.tl?.sale_sound || settingsRef.current.sale_sound || 'bell';
       play(milestone ? (milestone.type === 'target_hit' ? 'applause' : 'gong') : winningSound, settingsRef.current);
       fireConfetti(batch.length > 1 || !!milestone);
-      await sleep(milestone ? 7500 : 4500);
+      await sleep(5000);
       setCelebration(null);
       await sleep(300);
     }
@@ -254,6 +255,13 @@ export default function TVPage() {
         setWheelCelebration(null);
       }, 6500);
     });
+    s.on('celebration:slab', (data) => {
+      setSlabCelebration(data);
+      play('chime', settingsRef.current);
+      setTimeout(() => {
+        setSlabCelebration(null);
+      }, 6000);
+    });
     return () => s.close();
   }, [key]);
 
@@ -311,7 +319,6 @@ export default function TVPage() {
   }, []);
 
   const programsPage = usePage(snap?.programs || [], 7, 15000);
-  const footerProgramsPage = usePage(snap?.programs || [], 4, 15000);
 
   if (!snap) {
     return (
@@ -772,71 +779,37 @@ export default function TVPage() {
         </section>
       </main>
 
-      {/* DOWN LINE: PROGRAM-WISE PERFORMANCE */}
-      <footer className="tv-program-wise-footer">
-        <div className="footer-title-strip">
-          <div className="footer-title">
-            <i className="fas fa-chart-pie text-primary"></i>
-            <span>PROGRAM-WISE PIPELINE STATUS (TODAY'S COUNTS)</span>
-            {footerProgramsPage.pages > 1 && (
-              <span className="tv-footer-page-badge">
-                <i className="fas fa-rotate"></i> Page {footerProgramsPage.page + 1}/{footerProgramsPage.pages}
-              </span>
-            )}
-          </div>
-          <div className="footer-status-legend">
-            <span className="legend-tag fu"><i className="fas fa-calendar-alt"></i> Follow-up</span>
-            <span className="legend-tag int"><i className="fas fa-comments"></i> Interested</span>
-            <span className="legend-tag l1"><i className="fas fa-bullseye"></i> L1 Selected</span>
-            <span className="legend-tag l2"><i className="fas fa-trophy"></i> L2 Selected</span>
-          </div>
-        </div>
-
-        {/* Program Cards */}
-        <div className="footer-programs-row">
-          {footerProgramsPage.slice.map((p) => {
-            const fu = p.by_status?.follow_up || 0;
-            const int = p.by_status?.interested || 0;
-            const l1 = p.by_status?.l1_selected || 0;
-            const l2 = p.by_status?.l2_selected || 0;
-
-            return (
-              <div key={p.id} className="footer-program-box">
-                <div className="fp-head">
-                  <div className="fp-title-wrap">
-                    <span className="fp-name" title={p.name}>{p.name}</span>
-                    <span className="fp-target-badge"><i className="fas fa-layer-group"></i> {p.batch_name || 'Batch'}: {p.batch_target || p.daily_target}</span>
-                  </div>
-                  <div className="fp-sales-pill">
-                    <i className="fas fa-check-circle"></i> <b>{p.batch_sales || p.sales || 0}</b> Sales
-                  </div>
-                </div>
-                <div className="fp-metrics-grid">
-                  <div className="fp-metric-item fu">
-                    <span className="fp-label"><i className="fas fa-calendar-alt"></i> Follow-up</span>
-                    <span className="fp-val">{fu}</span>
-                  </div>
-                  <div className="fp-metric-item int">
-                    <span className="fp-label"><i className="fas fa-comments"></i> Interested</span>
-                    <span className="fp-val">{int}</span>
-                  </div>
-                  <div className="fp-metric-item l1">
-                    <span className="fp-label"><i className="fas fa-bullseye"></i> L1 Selected</span>
-                    <span className="fp-val">{l1}</span>
-                  </div>
-                  <div className="fp-metric-item l2">
-                    <span className="fp-label"><i className="fas fa-trophy"></i> L2 Selected</span>
-                    <span className="fp-val">{l2}</span>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </footer>
-
       {/* Full-Screen Mind-Blowing Celebration Modal */}
       {celebration && <CelebrationModal {...celebration} onClose={() => setCelebration(null)} />}
+
+      {/* 🔥 Privacy-Safe Incentive Slab Tier Unlocked Banner */}
+      {slabCelebration && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: '4.5rem',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 950,
+            background: 'linear-gradient(135deg, #059669, #0d9488)',
+            color: '#fff',
+            padding: '0.85rem 1.6rem',
+            borderRadius: '99px',
+            boxShadow: '0 12px 32px rgba(5, 150, 105, 0.45)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.85rem',
+            fontWeight: 800,
+            fontSize: '1.15rem',
+            border: '2px solid rgba(255,255,255,0.45)',
+          }}
+        >
+          <i className="fas fa-bolt fa-beat" style={{ color: '#fde047' }} />
+          <span>
+            {slabCelebration.counselor_name} unlocked {slabCelebration.slab_label} in {slabCelebration.program_name}!
+          </span>
+        </div>
+      )}
 
       {/* 🎰 Wheel of Fortune Live TV Celebration Pop-up */}
       {wheelCelebration && (

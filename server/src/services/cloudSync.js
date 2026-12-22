@@ -66,10 +66,10 @@ export class CloudSyncService {
       await this.hydrateOnStartup();
 
       // Start periodic sync and queue flush worker
-      this.flushTimer = setInterval(() => this.flushQueue(), 1500);
+      this.flushTimer = setInterval(() => this.flushQueue(), 2000);
       if (this.flushTimer.unref) this.flushTimer.unref();
 
-      this.syncTimer = setInterval(() => this.reconcileHighWaterMark(), 60000);
+      this.syncTimer = setInterval(() => this.reconcileHighWaterMark(), 180_000);
       if (this.syncTimer.unref) this.syncTimer.unref();
     } catch (err) {
       this.connected = false;
@@ -128,11 +128,13 @@ export class CloudSyncService {
           program_id INTEGER NOT NULL,
           target INTEGER NOT NULL DEFAULT 0,
           active INTEGER NOT NULL DEFAULT 1,
+          locked INTEGER NOT NULL DEFAULT 0,
           start_date TEXT,
           end_date TEXT,
           created_by INTEGER,
           created_at TEXT NOT NULL
         );
+        ALTER TABLE batches ADD COLUMN IF NOT EXISTS locked INTEGER NOT NULL DEFAULT 0;
 
         CREATE TABLE IF NOT EXISTS events (
           id INTEGER PRIMARY KEY,
@@ -142,6 +144,7 @@ export class CloudSyncService {
           status_id INTEGER NOT NULL,
           batch_id INTEGER,
           lead_ref TEXT,
+          lead_source TEXT NOT NULL DEFAULT 'direct',
           created_by INTEGER NOT NULL,
           created_at TEXT NOT NULL,
           business_date TEXT NOT NULL,
@@ -150,6 +153,7 @@ export class CloudSyncService {
           voided_at TEXT,
           void_reason TEXT
         );
+        ALTER TABLE events ADD COLUMN IF NOT EXISTS lead_source TEXT NOT NULL DEFAULT 'direct';
 
         CREATE TABLE IF NOT EXISTS daily_adjustments (
           id INTEGER PRIMARY KEY,
@@ -180,6 +184,41 @@ export class CloudSyncService {
           mime TEXT NOT NULL,
           data_base64 TEXT NOT NULL,
           updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS user_programs (
+          user_id INTEGER NOT NULL,
+          program_id INTEGER NOT NULL,
+          PRIMARY KEY (user_id, program_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS program_incentive_slabs (
+          id INTEGER PRIMARY KEY,
+          program_id INTEGER NOT NULL,
+          slab_order INTEGER NOT NULL DEFAULT 0,
+          min_count INTEGER NOT NULL,
+          max_count INTEGER,
+          rate_per_sale INTEGER NOT NULL DEFAULT 0,
+          calc_type TEXT NOT NULL DEFAULT 'per_admission',
+          label TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS incentive_payouts (
+          id INTEGER PRIMARY KEY,
+          batch_id INTEGER NOT NULL,
+          telecaller_id INTEGER NOT NULL,
+          program_id INTEGER NOT NULL,
+          system_sales INTEGER NOT NULL DEFAULT 0,
+          verified_sales INTEGER,
+          channel_partner_sales INTEGER NOT NULL DEFAULT 0,
+          channel_deduction INTEGER NOT NULL DEFAULT 0,
+          estimated_max_amount INTEGER NOT NULL DEFAULT 0,
+          final_actual_amount INTEGER,
+          status TEXT NOT NULL DEFAULT 'estimated',
+          remarks TEXT,
+          updated_by INTEGER,
+          updated_at TEXT NOT NULL,
+          UNIQUE(batch_id, telecaller_id, program_id)
         );
 
         CREATE TABLE IF NOT EXISTS audit_log (
@@ -287,18 +326,19 @@ export class CloudSyncService {
   async executeMutationOnCloud(client, table, op, data) {
     if (table === 'events') {
       await client.query(`
-        INSERT INTO events (id, telecaller_id, program_id, tl_id, status_id, batch_id, lead_ref, created_by, created_at, business_date, voided, voided_by, voided_at, void_reason)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        INSERT INTO events (id, telecaller_id, program_id, tl_id, status_id, batch_id, lead_ref, lead_source, created_by, created_at, business_date, voided, voided_by, voided_at, void_reason)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
         ON CONFLICT (id) DO UPDATE SET
           program_id = EXCLUDED.program_id,
           batch_id = EXCLUDED.batch_id,
+          lead_source = EXCLUDED.lead_source,
           voided = EXCLUDED.voided,
           voided_by = EXCLUDED.voided_by,
           voided_at = EXCLUDED.voided_at,
           void_reason = EXCLUDED.void_reason
       `, [
         data.id, data.telecaller_id, data.program_id, data.tl_id, data.status_id,
-        data.batch_id || null, data.lead_ref || null, data.created_by, data.created_at,
+        data.batch_id || null, data.lead_ref || null, data.lead_source || 'direct', data.created_by, data.created_at,
         data.business_date, data.voided || 0, data.voided_by || null, data.voided_at || null, data.void_reason || null
       ]);
     } else if (table === 'daily_adjustments') {
@@ -345,17 +385,18 @@ export class CloudSyncService {
         await client.query('DELETE FROM batches WHERE id = $1', [data.id]);
       } else {
         await client.query(`
-          INSERT INTO batches (id, name, program_id, target, active, start_date, end_date, created_by, created_at)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+          INSERT INTO batches (id, name, program_id, target, active, locked, start_date, end_date, created_by, created_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
           ON CONFLICT (id) DO UPDATE SET
             name = EXCLUDED.name,
             program_id = EXCLUDED.program_id,
             target = EXCLUDED.target,
             active = EXCLUDED.active,
+            locked = EXCLUDED.locked,
             start_date = EXCLUDED.start_date,
             end_date = EXCLUDED.end_date
         `, [
-          data.id, data.name, data.program_id, data.target || 0, data.active ?? 1,
+          data.id, data.name, data.program_id, data.target || 0, data.active ?? 1, data.locked ?? 0,
           data.start_date || null, data.end_date || null, data.created_by || null, data.created_at
         ]);
       }
@@ -382,6 +423,53 @@ export class CloudSyncService {
             updated_at = EXCLUDED.updated_at
         `, [data.filename, data.mime, data.data_base64, data.updated_at]);
       }
+    } else if (table === 'user_programs') {
+      if (op === 'DELETE_USER') {
+        await client.query('DELETE FROM user_programs WHERE user_id = $1', [data.user_id]);
+      } else {
+        await client.query(`
+          INSERT INTO user_programs (user_id, program_id)
+          VALUES ($1, $2)
+          ON CONFLICT (user_id, program_id) DO NOTHING
+        `, [data.user_id, data.program_id]);
+      }
+    } else if (table === 'program_incentive_slabs') {
+      if (op === 'DELETE_PROGRAM') {
+        await client.query('DELETE FROM program_incentive_slabs WHERE program_id = $1', [data.program_id]);
+      } else {
+        await client.query(`
+          INSERT INTO program_incentive_slabs (id, program_id, slab_order, min_count, max_count, rate_per_sale, calc_type, label)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          ON CONFLICT (id) DO UPDATE SET
+            slab_order = EXCLUDED.slab_order,
+            min_count = EXCLUDED.min_count,
+            max_count = EXCLUDED.max_count,
+            rate_per_sale = EXCLUDED.rate_per_sale,
+            calc_type = EXCLUDED.calc_type,
+            label = EXCLUDED.label
+        `, [data.id, data.program_id, data.slab_order, data.min_count, data.max_count ?? null, data.rate_per_sale, data.calc_type || 'per_admission', data.label || null]);
+      }
+    } else if (table === 'incentive_payouts') {
+      await client.query(`
+        INSERT INTO incentive_payouts (id, batch_id, telecaller_id, program_id, system_sales, verified_sales, channel_partner_sales, channel_deduction, estimated_max_amount, final_actual_amount, status, remarks, updated_by, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        ON CONFLICT (batch_id, telecaller_id, program_id) DO UPDATE SET
+          system_sales = EXCLUDED.system_sales,
+          verified_sales = EXCLUDED.verified_sales,
+          channel_partner_sales = EXCLUDED.channel_partner_sales,
+          channel_deduction = EXCLUDED.channel_deduction,
+          estimated_max_amount = EXCLUDED.estimated_max_amount,
+          final_actual_amount = EXCLUDED.final_actual_amount,
+          status = EXCLUDED.status,
+          remarks = EXCLUDED.remarks,
+          updated_by = EXCLUDED.updated_by,
+          updated_at = EXCLUDED.updated_at
+      `, [
+        data.id, data.batch_id, data.telecaller_id, data.program_id,
+        data.system_sales || 0, data.verified_sales ?? null, data.channel_partner_sales || 0,
+        data.channel_deduction || 0, data.estimated_max_amount || 0, data.final_actual_amount ?? null,
+        data.status || 'estimated', data.remarks || null, data.updated_by ?? null, data.updated_at
+      ]);
     }
   }
 
@@ -511,6 +599,35 @@ export class CloudSyncService {
         `, [a.filename, a.mime, a.data_base64, a.updated_at]);
       }
 
+      // 9. User Programs
+      const uProgs = db.prepare('SELECT * FROM user_programs').all();
+      for (const up of uProgs) {
+        await client.query('INSERT INTO user_programs (user_id, program_id) VALUES ($1,$2) ON CONFLICT (user_id, program_id) DO NOTHING', [up.user_id, up.program_id]);
+      }
+
+      // 10. Program Incentive Slabs
+      const slabs = db.prepare('SELECT * FROM program_incentive_slabs').all();
+      for (const s of slabs) {
+        await client.query(`
+          INSERT INTO program_incentive_slabs (id, program_id, slab_order, min_count, max_count, rate_per_sale, calc_type, label)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+          ON CONFLICT (id) DO UPDATE SET slab_order = EXCLUDED.slab_order, min_count = EXCLUDED.min_count, max_count = EXCLUDED.max_count, rate_per_sale = EXCLUDED.rate_per_sale, calc_type = EXCLUDED.calc_type, label = EXCLUDED.label
+        `, [s.id, s.program_id, s.slab_order, s.min_count, s.max_count, s.rate_per_sale, s.calc_type, s.label]);
+      }
+
+      // 11. Incentive Payouts
+      const payouts = db.prepare('SELECT * FROM incentive_payouts').all();
+      for (const p of payouts) {
+        await client.query(`
+          INSERT INTO incentive_payouts (id, batch_id, telecaller_id, program_id, system_sales, verified_sales, channel_partner_sales, channel_deduction, estimated_max_amount, final_actual_amount, status, remarks, updated_by, updated_at)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+          ON CONFLICT (batch_id, telecaller_id, program_id) DO UPDATE SET
+            system_sales = EXCLUDED.system_sales, verified_sales = EXCLUDED.verified_sales, channel_partner_sales = EXCLUDED.channel_partner_sales,
+            channel_deduction = EXCLUDED.channel_deduction, estimated_max_amount = EXCLUDED.estimated_max_amount, final_actual_amount = EXCLUDED.final_actual_amount,
+            status = EXCLUDED.status, remarks = EXCLUDED.remarks, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at
+        `, [p.id, p.batch_id, p.telecaller_id, p.program_id, p.system_sales, p.verified_sales, p.channel_partner_sales, p.channel_deduction, p.estimated_max_amount, p.final_actual_amount, p.status, p.remarks, p.updated_by, p.updated_at]);
+      }
+
       await client.query('COMMIT');
       this.lastSyncAt = new Date().toISOString();
       return { ok: true, pushed: { programs: progs.length, users: users.length, events: events.length, batches: batches.length } };
@@ -535,11 +652,13 @@ export class CloudSyncService {
       const adjs = (await client.query('SELECT * FROM daily_adjustments')).rows;
       const settings = (await client.query('SELECT * FROM settings')).rows;
       let assets = [];
-      try {
-        assets = (await client.query('SELECT * FROM uploaded_assets')).rows;
-      } catch {
-        // Table might not exist on older cloud schemas yet
-      }
+      let uProgs = [];
+      let slabs = [];
+      let payouts = [];
+      try { assets = (await client.query('SELECT * FROM uploaded_assets')).rows; } catch {}
+      try { uProgs = (await client.query('SELECT * FROM user_programs')).rows; } catch {}
+      try { slabs = (await client.query('SELECT * FROM program_incentive_slabs')).rows; } catch {}
+      try { payouts = (await client.query('SELECT * FROM incentive_payouts')).rows; } catch {}
 
       db.transaction(() => {
         // Programs
@@ -555,12 +674,12 @@ export class CloudSyncService {
         for (const u of users) insU.run(u.id, u.name, u.role, u.employee_code, u.pin_hash, u.program_id, u.tl_id, u.photo_url, u.birthday, u.hire_date, u.active);
 
         // Batches
-        const insB = db.prepare('INSERT OR REPLACE INTO batches (id, name, program_id, target, active, start_date, end_date, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)');
-        for (const b of batches) insB.run(b.id, b.name, b.program_id, b.target, b.active, b.start_date, b.end_date, b.created_by, b.created_at);
+        const insB = db.prepare('INSERT OR REPLACE INTO batches (id, name, program_id, target, active, locked, start_date, end_date, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)');
+        for (const b of batches) insB.run(b.id, b.name, b.program_id, b.target, b.active, b.locked ?? 0, b.start_date, b.end_date, b.created_by, b.created_at);
 
         // Events
-        const insE = db.prepare('INSERT OR REPLACE INTO events (id, telecaller_id, program_id, tl_id, status_id, batch_id, lead_ref, created_by, created_at, business_date, voided, voided_by, voided_at, void_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
-        for (const e of events) insE.run(e.id, e.telecaller_id, e.program_id, e.tl_id, e.status_id, e.batch_id, e.lead_ref, e.created_by, e.created_at, e.business_date, e.voided, e.voided_by, e.voided_at, e.void_reason);
+        const insE = db.prepare('INSERT OR REPLACE INTO events (id, telecaller_id, program_id, tl_id, status_id, batch_id, lead_ref, lead_source, created_by, created_at, business_date, voided, voided_by, voided_at, void_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+        for (const e of events) insE.run(e.id, e.telecaller_id, e.program_id, e.tl_id, e.status_id, e.batch_id, e.lead_ref, e.lead_source || 'direct', e.created_by, e.created_at, e.business_date, e.voided, e.voided_by, e.voided_at, e.void_reason);
 
         // Daily Adjustments
         const insA = db.prepare('INSERT OR REPLACE INTO daily_adjustments (id, telecaller_id, status_code, business_date, adjusted_by, old_count, new_count, created_at) VALUES (?,?,?,?,?,?,?,?)');
@@ -573,6 +692,18 @@ export class CloudSyncService {
         // Uploaded Assets
         const insAsset = db.prepare('INSERT OR REPLACE INTO uploaded_assets (filename, mime, data_base64, updated_at) VALUES (?,?,?,?)');
         for (const a of assets) insAsset.run(a.filename, a.mime, a.data_base64, a.updated_at);
+
+        // User Programs
+        const insUP = db.prepare('INSERT OR IGNORE INTO user_programs (user_id, program_id) VALUES (?,?)');
+        for (const up of uProgs) insUP.run(up.user_id, up.program_id);
+
+        // Program Incentive Slabs
+        const insSlab = db.prepare('INSERT OR REPLACE INTO program_incentive_slabs (id, program_id, slab_order, min_count, max_count, rate_per_sale, calc_type, label) VALUES (?,?,?,?,?,?,?,?)');
+        for (const s of slabs) insSlab.run(s.id, s.program_id, s.slab_order, s.min_count, s.max_count, s.rate_per_sale, s.calc_type, s.label);
+
+        // Incentive Payouts
+        const insPayout = db.prepare('INSERT OR REPLACE INTO incentive_payouts (id, batch_id, telecaller_id, program_id, system_sales, verified_sales, channel_partner_sales, channel_deduction, estimated_max_amount, final_actual_amount, status, remarks, updated_by, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+        for (const p of payouts) insPayout.run(p.id, p.batch_id, p.telecaller_id, p.program_id, p.system_sales, p.verified_sales, p.channel_partner_sales, p.channel_deduction, p.estimated_max_amount, p.final_actual_amount, p.status, p.remarks, p.updated_by, p.updated_at);
 
         // Clear any stale login lockouts after cloud hydration
         db.prepare('DELETE FROM login_attempts').run();

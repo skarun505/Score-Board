@@ -4,6 +4,12 @@ import { requireAuth } from '../auth.js';
 import { recordEvent, undoEvent, getEventView, UNDO_SECONDS } from '../services/events.js';
 import { getSnapshot, calculateCounselorRankTier, calculateBadges } from '../services/dashboard.js';
 import { cloudSync } from '../services/cloudSync.js';
+import {
+  seedDefaultIncentiveSlabs,
+  ensureDefaultUserPrograms,
+  getCounselorPrograms,
+  getCounselorIncentiveSummary,
+} from '../services/incentives.js';
 
 const router = Router();
 
@@ -215,6 +221,11 @@ router.get('/counselor/me', requireAuth(['telecaller', 'tl', 'admin']), (req, re
     LIMIT 50
   `).all(tcId);
 
+  seedDefaultIncentiveSlabs();
+  ensureDefaultUserPrograms();
+  const assignedPrograms = getCounselorPrograms(tcId);
+  const incentives = getCounselorIncentiveSummary(tcId);
+
   res.json({
     user,
     stats,
@@ -229,6 +240,8 @@ router.get('/counselor/me', requireAuth(['telecaller', 'tl', 'admin']), (req, re
     lifetime_stats: lifetimeStats,
     batch_history: batchHistory,
     historical_sales: historicalSales,
+    assigned_programs: assignedPrograms,
+    incentives,
   });
 });
 
@@ -278,7 +291,7 @@ router.post(['/counselor/spin-wheel', '/events/counselor/spin-wheel'], requireAu
 
 router.post('/events', requireAuth(['tl', 'admin', 'telecaller']), (req, res, next) => {
   try {
-    let { telecaller_id, status_code, lead_ref, confirm_duplicate } = req.body || {};
+    let { telecaller_id, status_code, lead_ref, confirm_duplicate, program_id, lead_source } = req.body || {};
     if (req.user.role === 'telecaller') {
       telecaller_id = req.user.id;
     }
@@ -288,12 +301,20 @@ router.post('/events', requireAuth(['tl', 'admin', 'telecaller']), (req, res, ne
       statusCode: status_code,
       leadRef: lead_ref,
       confirmDuplicate: !!confirm_duplicate,
+      programId: program_id ? Number(program_id) : undefined,
+      leadSource: lead_source,
     });
     const event = { ...getEventView(r.id), milestone: r.milestone };
     const io = req.app.get('io');
     if (io) {
       io.emit('event:new', event);
       io.emit('snapshot', getSnapshot());
+      if (r.slabUnlocked) {
+        const slabAlertSetting = db.prepare("SELECT value FROM settings WHERE key = 'tv_slab_alerts_enabled'").get()?.value;
+        if (slabAlertSetting !== '0') {
+          io.emit('celebration:slab', r.slabUnlocked);
+        }
+      }
     }
     res.status(201).json({ event, undo_seconds: UNDO_SECONDS });
   } catch (e) { next(e); }

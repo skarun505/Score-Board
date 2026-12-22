@@ -286,6 +286,7 @@ test('Team Leader & Advanced Counselor Features', async (t) => {
   db.prepare('DELETE FROM events WHERE telecaller_id = ?').run(newCounselorId);
   db.prepare('DELETE FROM daily_adjustments WHERE telecaller_id = ?').run(newCounselorId);
   db.prepare('DELETE FROM user_logins WHERE user_id = ?').run(newCounselorId);
+  db.prepare('DELETE FROM user_programs WHERE user_id = ?').run(newCounselorId);
   db.prepare('DELETE FROM batches WHERE id = ?').run(newBatchRes.body.batch_id);
   if (prevActiveBatch) {
     db.prepare('UPDATE batches SET active = 1, end_date = NULL WHERE id = ?').run(prevActiveBatch.id);

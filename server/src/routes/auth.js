@@ -23,7 +23,7 @@ router.post('/login', limiter, (req, res) => {
   }
 
   const user = db.prepare(
-    `SELECT * FROM users WHERE employee_code = ? AND role IN ('admin','tl','telecaller') AND active = 1`
+    `SELECT * FROM users WHERE employee_code = ? AND role IN ('admin','tl','telecaller','finance') AND active = 1`
   ).get(code);
 
   if (!user || !pin || !bcrypt.compareSync(String(pin), user.pin_hash || '')) {

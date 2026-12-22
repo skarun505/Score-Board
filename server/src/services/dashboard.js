@@ -623,6 +623,50 @@ export function getSnapshot() {
     return { tl_id: r.tl_id, tl_name: r.tl_name, last_update: r.last_update, mins_ago: minsAgo, inactive: minsAgo >= 45 };
   });
 
+  // Floor-Wide Top Closers (Active Batches) + Next-Slab Chase (1-3 sales away from next paid tier)
+  const onFireIdSet = new Set((onFireUsers || []).map((u) => u.id));
+  const floorTopClosers = db.prepare(`
+    SELECT u.id, u.name, u.photo_url, p.id AS program_id, p.name AS program_name,
+           b.id AS batch_id, b.name AS batch_name,
+           COUNT(e.id) AS sales
+    FROM events e
+    JOIN statuses s ON s.id = e.status_id
+    JOIN users u ON u.id = e.telecaller_id
+    JOIN programs p ON p.id = e.program_id
+    JOIN batches b ON b.program_id = p.id AND b.active = 1
+    WHERE e.voided = 0 AND s.is_sale = 1 AND u.active = 1 AND p.active = 1
+      AND (e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01')))
+    GROUP BY u.id, p.id, b.id
+    ORDER BY sales DESC, u.name ASC
+    LIMIT 8
+  `).all().map((r) => ({
+    ...r,
+    hot: onFireIdSet.has(r.id),
+  }));
+
+  const slabChase = [];
+  for (const c of floorTopClosers) {
+    const nextSlab = db.prepare(`
+      SELECT min_count, label FROM program_incentive_slabs
+      WHERE program_id = ? AND calc_type = 'per_admission' AND rate_per_sale > 0 AND min_count > ?
+      ORDER BY min_count ASC LIMIT 1
+    `).get(c.program_id, c.sales);
+    if (nextSlab) {
+      const needed = nextSlab.min_count - c.sales;
+      if (needed >= 1 && needed <= 3) {
+        slabChase.push({
+          id: c.id,
+          name: c.name,
+          photo_url: c.photo_url,
+          program_name: c.program_name,
+          sales: c.sales,
+          sales_needed: needed,
+          next_tier_label: nextSlab.label || `Tier ${nextSlab.min_count}+`,
+        });
+      }
+    }
+  }
+
   return {
     build_version: BUILD_VERSION,
     generated_at: now.toISOString(),
@@ -639,6 +683,8 @@ export function getSnapshot() {
     },
     programs: programRows,
     program_champions: programChampions,
+    floor_top_closers: floorTopClosers,
+    slab_chase: slabChase,
     top_today: topToday,
     top_week: topWeek,
     feed,

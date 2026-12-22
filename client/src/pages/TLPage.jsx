@@ -213,23 +213,41 @@ function EditCounselorModal({ counselor, programs, token, onDone, onClose }) {
   const [name, setName] = useState(counselor?.name || '');
   const [code, setCode] = useState(counselor?.employee_code || '');
   const [programId, setProgramId] = useState(counselor?.program_id || programs[0]?.id || '');
+  const [programIds, setProgramIds] = useState(() => {
+    const existing = (counselor?.assigned_programs || []).map((p) => p.id);
+    if (existing.length > 0) return existing;
+    return counselor?.program_id ? [counselor.program_id] : [];
+  });
   const [newPin, setNewPin] = useState('');
   const [active, setActive] = useState(counselor?.active !== 0);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+
+  function toggleMultiProg(pid) {
+    const numId = Number(pid);
+    setProgramIds((prev) => {
+      const next = prev.includes(numId) ? prev.filter((x) => x !== numId) : [...prev, numId];
+      if (next.length > 0 && !next.includes(Number(programId))) {
+        setProgramId(next[0]);
+      }
+      return next;
+    });
+  }
 
   async function submit(e) {
     e.preventDefault();
     setBusy(true);
     setErr('');
     try {
+      const finalProgramIds = programIds.length > 0 ? programIds : (programId ? [Number(programId)] : []);
       await api(`/api/tl/counselors/${counselor.id}`, {
         method: 'PATCH',
         token,
         body: {
           name: name.trim(),
           employee_code: code.trim().toUpperCase(),
-          program_id: programId ? Number(programId) : null,
+          program_id: programId ? Number(programId) : (finalProgramIds[0] || null),
+          program_ids: finalProgramIds,
           pin: newPin.trim() || undefined,
           active: active ? 1 : 0,
         },
@@ -261,12 +279,30 @@ function EditCounselorModal({ counselor, programs, token, onDone, onClose }) {
             <input type="text" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} required />
           </div>
           <div className="form-group">
-            <label>Assigned Program</label>
-            <select value={programId} onChange={(e) => setProgramId(e.target.value)}>
+            <label>Primary Program</label>
+            <select value={programId} onChange={(e) => {
+              const pid = Number(e.target.value);
+              setProgramId(pid);
+              if (pid && !programIds.includes(pid)) setProgramIds((prev) => [...prev, pid]);
+            }}>
               {programs.map((p) => (
                 <option key={p.id} value={p.id}>{p.name}</option>
               ))}
             </select>
+          </div>
+          <div className="form-group">
+            <label>Assigned Programs (Multi-Program Support)</label>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', padding: '0.5rem', background: '#f8fafc', borderRadius: '0.65rem', border: '1px solid #e2e8f0' }}>
+              {programs.map((p) => {
+                const checked = programIds.includes(p.id);
+                return (
+                  <label key={p.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', padding: '0.25rem 0.55rem', borderRadius: '99px', background: checked ? '#dbeafe' : '#fff', border: `1px solid ${checked ? '#93c5fd' : '#e2e8f0'}`, fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={checked} onChange={() => toggleMultiProg(p.id)} />
+                    <span>{p.name}</span>
+                  </label>
+                );
+              })}
+            </div>
           </div>
           <div className="form-group">
             <label>Reset Security PIN (Leave blank to keep unchanged)</label>
@@ -2000,6 +2036,8 @@ export default function TLPage() {
   const [statuses, setStatuses] = useState([]);
   const [programs, setPrograms] = useState([]);
   const [selected, setSelected] = useState(null);
+  const [selectedActionProgId, setSelectedActionProgId] = useState(null);
+  const [selectedLeadSource, setSelectedLeadSource] = useState('direct');
   const [leadRef, setLeadRef] = useState('');
   const [search, setSearch] = useState('');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
@@ -2061,8 +2099,17 @@ export default function TLPage() {
     api('/api/statuses', { token })
       .then(setStatuses)
       .catch((e) => e.status === 401 && logout());
-    const t = setInterval(loadTeam, 15000);
-    return () => clearInterval(t);
+    const t = setInterval(() => {
+      if (!document.hidden) loadTeam();
+    }, 30_000);
+    const onVisible = () => {
+      if (!document.hidden) loadTeam();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [token]);
 
   // Active running undo countdown timer
@@ -2090,6 +2137,8 @@ export default function TLPage() {
           status_code: status.code,
           lead_ref: leadRef.trim() || undefined,
           confirm_duplicate: confirm,
+          program_id: selectedActionProgId || undefined,
+          lead_source: selectedLeadSource,
         },
       });
       clearTimeout(timer.current);
@@ -2353,7 +2402,7 @@ export default function TLPage() {
               {inactiveCounselors.map((c) => (
                 <div
                   key={c.id}
-                  onClick={() => { setSelected(c); setLeadRef(''); }}
+                  onClick={() => { setSelected(c); setSelectedActionProgId(c.assigned_programs?.[0]?.id || c.program_id || null); setLeadRef(''); }}
                   style={{
                     background: '#ffffff',
                     border: '1px solid #f87171',
@@ -2391,6 +2440,7 @@ export default function TLPage() {
                 className={`tl-card-tile ${hasSales ? 'has-sales' : ''}`}
                 onClick={() => {
                   setSelected(t);
+                  setSelectedActionProgId(t.assigned_programs?.[0]?.id || t.program_id || null);
                   setLeadRef('');
                 }}
               >
@@ -2610,6 +2660,45 @@ export default function TLPage() {
             </div>
 
             <div className="tl-sheet-input-wrap">
+              {selected.assigned_programs?.length > 1 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.65rem', padding: '0.45rem 0.6rem', background: '#eff6ff', borderRadius: '0.65rem', border: '1px solid #bfdbfe' }}>
+                  <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#1e3a8a' }}>
+                    <i className="fas fa-layer-group" /> Program:
+                  </span>
+                  {selected.assigned_programs.map((ap) => (
+                    <button
+                      key={ap.id}
+                      type="button"
+                      onClick={() => setSelectedActionProgId(ap.id)}
+                      className={selectedActionProgId === ap.id ? 'btn-primary small' : 'btn-secondary small'}
+                      style={{ padding: '0.25rem 0.65rem', fontSize: '0.78rem' }}
+                    >
+                      {ap.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.65rem', padding: '0.4rem 0.6rem', background: '#f8fafc', borderRadius: '0.65rem', border: '1px solid #e2e8f0' }}>
+                <span style={{ fontSize: '0.76rem', fontWeight: 700, color: '#334155' }}>
+                  <i className="fas fa-handshake" /> Source:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedLeadSource('direct')}
+                  className={selectedLeadSource === 'direct' ? 'btn-primary small' : 'btn-secondary small'}
+                  style={{ padding: '0.22rem 0.6rem', fontSize: '0.75rem' }}
+                >
+                  Direct (100%)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedLeadSource('channel_partner')}
+                  className={selectedLeadSource === 'channel_partner' ? 'btn-primary small' : 'btn-secondary small'}
+                  style={{ padding: '0.22rem 0.6rem', fontSize: '0.75rem', background: selectedLeadSource === 'channel_partner' ? '#7c3aed' : undefined }}
+                >
+                  Partner (60% / 40%)
+                </button>
+              </div>
               <label><i className="fas fa-tag"></i> Lead Reference / Client Phone (Optional):</label>
               <div className="tl-input-with-icon">
                 <input

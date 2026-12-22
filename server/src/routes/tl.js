@@ -6,6 +6,7 @@ import { db, businessDate, audit, uploadsDir } from '../db.js';
 import { requireAuth } from '../auth.js';
 import { getSnapshot } from '../services/dashboard.js';
 import { cloudSync } from '../services/cloudSync.js';
+import { getCounselorPrograms, ensureDefaultUserPrograms } from '../services/incentives.js';
 import {
   ALLOWED_BUILTIN_SOUNDS,
   decodeBase64Audio,
@@ -391,7 +392,7 @@ router.put('/batches/:id', (req, res) => {
   const newActive = active !== undefined ? (active ? 1 : 0) : b.active;
   const today = businessDate();
 
-  if (newName) {
+  if (name !== undefined && newName && newName.toLowerCase() !== b.name.toLowerCase()) {
     const dupBatch = db.prepare(`
       SELECT id FROM batches
       WHERE program_id = ? AND LOWER(TRIM(name)) = LOWER(TRIM(?)) AND id != ?
@@ -560,10 +561,12 @@ router.get('/counselors', (req, res) => {
     FROM users u
     LEFT JOIN programs p ON p.id = u.program_id
     LEFT JOIN users tl ON tl.id = u.tl_id
-    LEFT JOIN batches b ON b.program_id = u.program_id AND b.active = 1
+    LEFT JOIN batches b ON b.id = (
+      SELECT id FROM batches WHERE program_id = u.program_id AND active = 1 ORDER BY id DESC LIMIT 1
+    )
     LEFT JOIN events e ON e.telecaller_id = u.id AND e.voided = 0
       AND (
-        (b.id IS NOT NULL AND (e.batch_id = b.id OR (e.batch_id IS NULL AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01'))))
+        (b.id IS NOT NULL AND (e.batch_id = b.id OR (e.batch_id IS NULL AND e.program_id = u.program_id AND e.created_at >= COALESCE(b.created_at, b.start_date, '2000-01-01'))))
         OR (b.id IS NULL AND e.business_date = ?)
       )
     LEFT JOIN statuses s ON s.id = e.status_id
@@ -584,8 +587,10 @@ router.get('/counselors', (req, res) => {
     adjMap[`${a.telecaller_id}_${a.status_code}`] = true;
   });
 
+  ensureDefaultUserPrograms();
   const enriched = rows.map((r) => ({
     ...r,
+    assigned_programs: getCounselorPrograms(r.id),
     adjustment_used: {
       sale_closed: !!adjMap[`${r.id}_sale_closed`],
       l1_selected: !!adjMap[`${r.id}_l1_selected`],
@@ -659,7 +664,7 @@ router.patch('/counselors/:id', (req, res) => {
     return res.status(403).json({ error: 'You can only edit counselors in your own team.' });
   }
 
-  const { name, employee_code, program_id, pin, photo_url, active } = req.body || {};
+  const { name, employee_code, program_id, program_ids, pin, photo_url, active } = req.body || {};
   const sets = [];
   const vals = [];
 
@@ -683,9 +688,27 @@ router.patch('/counselors/:id', (req, res) => {
     vals.push(bcrypt.hashSync(String(pin).trim(), 10));
   }
 
-  if (sets.length === 0) return res.json(tc);
+  if (sets.length === 0 && !Array.isArray(program_ids)) return res.json(tc);
 
-  db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...vals, counselorId);
+  if (sets.length > 0) {
+    db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...vals, counselorId);
+  }
+  if (Array.isArray(program_ids)) {
+    const validIds = program_ids.map(Number).filter((id) => id > 0 && assertTlOwnsProgram(req, id));
+    db.prepare('DELETE FROM user_programs WHERE user_id = ?').run(counselorId);
+    cloudSync.queueMutation('user_programs', 'DELETE_USER', { user_id: counselorId });
+    const insUP = db.prepare('INSERT OR IGNORE INTO user_programs (user_id, program_id) VALUES (?, ?)');
+    validIds.forEach((pid) => {
+      insUP.run(counselorId, pid);
+      cloudSync.queueMutation('user_programs', 'UPSERT', { user_id: counselorId, program_id: pid });
+    });
+    if (validIds.length > 0 && program_id === undefined) {
+      db.prepare('UPDATE users SET program_id = ? WHERE id = ?').run(validIds[0], counselorId);
+    }
+  } else if (program_id) {
+    db.prepare('INSERT OR IGNORE INTO user_programs (user_id, program_id) VALUES (?, ?)').run(counselorId, Number(program_id));
+    cloudSync.queueMutation('user_programs', 'UPSERT', { user_id: counselorId, program_id: Number(program_id) });
+  }
   try {
     const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(counselorId);
     if (updatedUser) cloudSync.queueMutation('users', 'UPSERT', updatedUser);

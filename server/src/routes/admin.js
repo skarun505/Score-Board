@@ -40,10 +40,10 @@ router.get('/users', (req, res) => {
 router.post('/users', (req, res, next) => {
   try {
     const { name, role, employee_code, pin, program_id = null, tl_id = null, photo_url = null, birthday = null, hire_date = null } = req.body || {};
-    if (!name || !employee_code || !['admin', 'tl', 'telecaller'].includes(role)) {
+    if (!name || !employee_code || !['admin', 'tl', 'telecaller', 'finance'].includes(role)) {
       throw new HttpError(400, 'name, employee_code and a valid role are required');
     }
-    if (role !== 'telecaller' && !pin) throw new HttpError(400, 'PIN is required for admin and TL');
+    if (role !== 'telecaller' && !pin) throw new HttpError(400, 'PIN is required for admin, TL, and finance');
     const r = db.prepare(`
       INSERT INTO users (name, role, employee_code, pin_hash, program_id, tl_id, photo_url, birthday, hire_date)
       VALUES (?,?,?,?,?,?,?,?,?)`
@@ -74,6 +74,17 @@ router.patch('/users/:id', (req, res, next) => {
     }
     if (!sets.length) throw new HttpError(400, 'Nothing to update');
     db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...vals, req.params.id);
+    if (Array.isArray(req.body.program_ids)) {
+      const uid = Number(req.params.id);
+      const validIds = req.body.program_ids.map(Number).filter((id) => id > 0);
+      db.prepare('DELETE FROM user_programs WHERE user_id = ?').run(uid);
+      cloudSync.queueMutation('user_programs', 'DELETE_USER', { user_id: uid });
+      const insUP = db.prepare('INSERT OR IGNORE INTO user_programs (user_id, program_id) VALUES (?, ?)');
+      validIds.forEach((pid) => {
+        insUP.run(uid, pid);
+        cloudSync.queueMutation('user_programs', 'UPSERT', { user_id: uid, program_id: pid });
+      });
+    }
     const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
     if (updatedUser) cloudSync.queueMutation('users', 'UPSERT', updatedUser);
     audit(req.user.id, 'user.update', 'user', Number(req.params.id), { fields: Object.keys(req.body) });
@@ -246,6 +257,7 @@ const SETTING_KEYS = [
   'tv_broadcast_message',
   'tv_broadcast_style',
   'tv_broadcast_active',
+  'tv_slab_alerts_enabled',
 ];
 router.put('/settings', (req, res) => {
   const up = db.prepare('INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');

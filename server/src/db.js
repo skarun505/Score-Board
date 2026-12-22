@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS programs (
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('admin','tl','telecaller')),
+  role TEXT NOT NULL CHECK (role IN ('admin','tl','telecaller','finance')),
   employee_code TEXT NOT NULL UNIQUE,
   pin_hash TEXT,
   program_id INTEGER REFERENCES programs(id),
@@ -136,12 +136,85 @@ CREATE TABLE IF NOT EXISTS uploaded_assets (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS user_programs (
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  program_id INTEGER NOT NULL REFERENCES programs(id),
+  PRIMARY KEY (user_id, program_id)
+);
+
+CREATE TABLE IF NOT EXISTS program_incentive_slabs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  program_id INTEGER NOT NULL REFERENCES programs(id),
+  slab_order INTEGER NOT NULL DEFAULT 0,
+  min_count INTEGER NOT NULL,
+  max_count INTEGER,
+  rate_per_sale INTEGER NOT NULL DEFAULT 0,
+  calc_type TEXT NOT NULL DEFAULT 'per_admission',
+  label TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_slabs_prog ON program_incentive_slabs (program_id, slab_order);
+
+CREATE TABLE IF NOT EXISTS incentive_payouts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  batch_id INTEGER NOT NULL REFERENCES batches(id),
+  telecaller_id INTEGER NOT NULL REFERENCES users(id),
+  program_id INTEGER NOT NULL REFERENCES programs(id),
+  system_sales INTEGER NOT NULL DEFAULT 0,
+  verified_sales INTEGER,
+  channel_partner_sales INTEGER NOT NULL DEFAULT 0,
+  channel_deduction INTEGER NOT NULL DEFAULT 0,
+  estimated_max_amount INTEGER NOT NULL DEFAULT 0,
+  final_actual_amount INTEGER,
+  status TEXT NOT NULL DEFAULT 'estimated',
+  remarks TEXT,
+  updated_by INTEGER REFERENCES users(id),
+  updated_at TEXT NOT NULL,
+  UNIQUE(batch_id, telecaller_id, program_id)
+);
+CREATE INDEX IF NOT EXISTS idx_payouts_batch ON incentive_payouts (batch_id, telecaller_id);
+
 `);
+
+// Safely migrate existing SQLite users table if CHECK constraint does not yet include 'finance'
+try {
+  const usersTableSql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get()?.sql || '';
+  if (usersTableSql && !usersTableSql.includes("'finance'")) {
+    db.pragma('foreign_keys = OFF');
+    db.transaction(() => {
+      db.exec(`
+        CREATE TABLE users_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('admin','tl','telecaller','finance')),
+          employee_code TEXT NOT NULL UNIQUE,
+          pin_hash TEXT,
+          program_id INTEGER REFERENCES programs(id),
+          tl_id INTEGER REFERENCES users(id),
+          photo_url TEXT,
+          birthday TEXT,
+          hire_date TEXT,
+          active INTEGER NOT NULL DEFAULT 1,
+          last_login_at TEXT,
+          last_login_date TEXT,
+          login_streak INTEGER DEFAULT 0,
+          highest_login_streak INTEGER DEFAULT 0
+        );
+        INSERT INTO users_new (id, name, role, employee_code, pin_hash, program_id, tl_id, photo_url, birthday, hire_date, active, last_login_at, last_login_date, login_streak, highest_login_streak)
+        SELECT id, name, role, employee_code, pin_hash, program_id, tl_id, photo_url, birthday, hire_date, active, last_login_at, last_login_date, login_streak, highest_login_streak FROM users;
+        DROP TABLE users;
+        ALTER TABLE users_new RENAME TO users;
+      `);
+    })();
+    db.pragma('foreign_keys = ON');
+  }
+} catch {}
 
 try { db.exec('ALTER TABLE programs ADD COLUMN tl_id INTEGER REFERENCES users(id)'); } catch {}
 try { db.exec('ALTER TABLE users ADD COLUMN birthday TEXT'); } catch {}
 try { db.exec('ALTER TABLE users ADD COLUMN hire_date TEXT'); } catch {}
 try { db.exec('ALTER TABLE events ADD COLUMN batch_id INTEGER REFERENCES batches(id)'); } catch {}
+try { db.exec("ALTER TABLE events ADD COLUMN lead_source TEXT NOT NULL DEFAULT 'direct'"); } catch {}
+try { db.exec('ALTER TABLE batches ADD COLUMN locked INTEGER NOT NULL DEFAULT 0'); } catch {}
 try { db.exec('ALTER TABLE users ADD COLUMN last_login_at TEXT'); } catch {}
 try { db.exec('ALTER TABLE users ADD COLUMN last_login_date TEXT'); } catch {}
 try { db.exec('ALTER TABLE users ADD COLUMN login_streak INTEGER DEFAULT 0'); } catch {}
@@ -163,13 +236,25 @@ export function audit(actorId, action, entity, entityId, details) {
 
 export function ensureDefaultBatches() {
   try {
+    // Auto-heal: ensure at most 1 active batch per program (keep highest id active)
+    const dupProgs = db.prepare(`
+      SELECT program_id FROM batches WHERE active = 1 GROUP BY program_id HAVING COUNT(*) > 1
+    `).all();
+    const today = businessDate();
+    for (const row of dupProgs) {
+      const keep = db.prepare('SELECT id FROM batches WHERE program_id = ? AND active = 1 ORDER BY id DESC LIMIT 1').get(row.program_id);
+      if (keep) {
+        db.prepare('UPDATE batches SET active = 0, end_date = COALESCE(end_date, ?) WHERE program_id = ? AND active = 1 AND id != ?')
+          .run(today, row.program_id, keep.id);
+      }
+    }
+
     const progs = db.prepare('SELECT id, name, daily_target FROM programs WHERE active = 1').all();
     const checkBatch = db.prepare('SELECT id FROM batches WHERE program_id = ? AND active = 1');
     const insBatch = db.prepare(`
       INSERT INTO batches (name, program_id, target, active, start_date, created_at)
       VALUES (?, ?, ?, 1, ?, ?)
     `);
-    const today = businessDate();
     const nowIso = new Date().toISOString();
     for (const p of progs) {
       const existing = checkBatch.get(p.id);

@@ -236,7 +236,8 @@ function CounselorLogin({ onLogin }) {
   }
 
   return (
-    <div className="counselor-login-wrap">
+    <div className="modern-auth-wrap">
+      <div className="modern-auth-backdrop-glow" />
       {showDirectory && (
         <DirectoryModal
           roleFilter="telecaller"
@@ -244,16 +245,16 @@ function CounselorLogin({ onLogin }) {
           onClose={() => setShowDirectory(false)}
         />
       )}
-      <div className="counselor-card login-box">
-        <div className="counselor-login-hdr">
-          <div className="counselor-logo-badge">
-            <i className="fas fa-headset" /> COUNSELOR WORKSTATION
-          </div>
-          <h2>Sign In to Log Calls</h2>
-          <p className="muted">Record customer interactions directly to the live floor dashboard</p>
+      <div className="modern-auth-card">
+        <div className="auth-brand-badge">
+          <i className="fas fa-headset" />
+          <span>COUNSELOR WORKSTATION</span>
         </div>
-        <form onSubmit={submit}>
-          <div className="form-group">
+        <h1 className="auth-title">Sign In to Log Calls</h1>
+        <p className="auth-subtitle">Record customer interactions directly to the live floor dashboard</p>
+
+        <form className="modern-form" onSubmit={submit}>
+          <div className="modern-field">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <label><i className="fas fa-id-card" /> Employee Code</label>
               <button
@@ -273,7 +274,8 @@ function CounselorLogin({ onLogin }) {
               required
             />
           </div>
-          <div className="form-group">
+
+          <div className="modern-field">
             <label><i className="fas fa-key" /> PIN (Default: 111111)</label>
             <input
               placeholder="6-digit PIN"
@@ -284,21 +286,38 @@ function CounselorLogin({ onLogin }) {
               required
             />
           </div>
-          {err && <div className="err-banner"><i className="fas fa-exclamation-circle" /> {err}</div>}
-          <button type="submit" className="btn-primary" disabled={busy || !code || !pin}>
-            {busy ? <span><i className="fas fa-spinner fa-spin" /> Authenticating…</span> : <span><i className="fas fa-sign-in-alt" /> Enter Workstation</span>}
+
+          {err && (
+            <div className="modern-auth-error">
+              <i className="fas fa-circle-exclamation" />
+              <span>{err}</span>
+            </div>
+          )}
+
+          <button type="submit" className="modern-submit-btn" disabled={busy || !code || !pin}>
+            {busy ? (
+              <span><i className="fas fa-spinner fa-spin" /> Authenticating…</span>
+            ) : (
+              <span><i className="fas fa-right-to-bracket" /> Enter Workstation</span>
+            )}
           </button>
         </form>
-        <div className="login-footer">
+
+        <div style={{ marginTop: '0.9rem', textAlign: 'center' }}>
           <button
             type="button"
             className="directory-toggle-btn"
-            style={{ margin: '0 auto 0.75rem', display: 'flex' }}
+            style={{ margin: '0 auto', display: 'inline-flex' }}
             onClick={() => setShowDirectory(true)}
           >
             <i className="fas fa-users-viewfinder" /> View Complete Counselor Directory
           </button>
-          <p className="muted">Team Leader or Admin? <a href="/tl"><i className="fas fa-user-shield" /> Go to TL Portal</a></p>
+        </div>
+
+        <div className="modern-auth-footer">
+          <a href="/tl"><i className="fas fa-user-tie" /> TL Portal</a>
+          <span className="dot-sep">•</span>
+          <a href="/tv"><i className="fas fa-tv" /> TV Screen</a>
         </div>
       </div>
     </div>
@@ -696,6 +715,11 @@ export default function CounselorPage() {
   const [batchHistory, setBatchHistory] = useState([]);
   const [lifetimeStats, setLifetimeStats] = useState(null);
   const [historicalSales, setHistoricalSales] = useState([]);
+  const [assignedPrograms, setAssignedPrograms] = useState([]);
+  const [selectedProgramId, setSelectedProgramId] = useState(null);
+  const [leadSource, setLeadSource] = useState('direct');
+  const [incentives, setIncentives] = useState(null);
+  const [showSlabDetails, setShowSlabDetails] = useState(false);
   const [historyTab, setHistoryTab] = useState('today'); // 'today' | 'history'
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('counselor_dark') === '1');
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -735,6 +759,12 @@ export default function CounselorPage() {
       setBatchHistory(data.batch_history || []);
       setLifetimeStats(data.lifetime_stats || null);
       setHistoricalSales(data.historical_sales || []);
+      const progs = data.assigned_programs || [];
+      setAssignedPrograms(progs);
+      if (progs.length > 0) {
+        setSelectedProgramId((prev) => (prev && progs.some((p) => p.id === prev) ? prev : progs[0].id));
+      }
+      setIncentives(data.incentives || null);
     } catch (e) {
       if (e.status === 401) logout();
     }
@@ -775,7 +805,13 @@ export default function CounselorPage() {
     api('/api/statuses', { token })
       .then(setStatuses)
       .catch((e) => e.status === 401 && logout());
-    const t = setInterval(loadData, 20000);
+    const t = setInterval(() => {
+      if (!document.hidden) loadData();
+    }, 30_000);
+    const onVisible = () => {
+      if (!document.hidden) loadData();
+    };
+    document.addEventListener('visibilitychange', onVisible);
 
     // Real-time Socket.IO listener for instant celebration when TL logs a sale
     const s = connectSocket({ token });
@@ -790,6 +826,7 @@ export default function CounselorPage() {
 
     return () => {
       clearInterval(t);
+      document.removeEventListener('visibilitychange', onVisible);
       s.disconnect();
     };
   }, [token, loadData, session?.user?.id]);
@@ -816,6 +853,8 @@ export default function CounselorPage() {
       status_code: st.code,
       lead_ref: leadRef.trim() || undefined,
       confirm_duplicate: confirm,
+      program_id: selectedProgramId || undefined,
+      lead_source: leadSource,
     };
 
     if (!navigator.onLine) {
@@ -1191,6 +1230,111 @@ export default function CounselorPage() {
         salesBatch={stats?.sales_today || 0}
       />
 
+      {/* Live Batch-Wise Incentive Estimator ("Up to ₹X") */}
+      {incentives && (
+        <section className="weekly-progress-card" style={{ borderLeft: '4px solid #10b981', background: 'linear-gradient(135deg, rgba(16,185,129,0.08), rgba(59,130,246,0.05))' }}>
+          <div className="weekly-progress-header" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+              <i className="fas fa-indian-rupee-sign" style={{ color: '#059669' }} />
+              <b>Batch Incentive Estimator</b>
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <span className="weekly-sales-num" style={{ color: '#059669' }}>
+                Est. Net: ₹{(incentives.total_estimated_net ?? incentives.total_estimated_max ?? 0).toLocaleString('en-IN')}
+              </span>
+              {(incentives.total_partner_share || 0) > 0 && (
+                <span className="pill" style={{ background: '#eff6ff', color: '#1d4ed8', fontSize: '0.73rem' }}>
+                  100% Max: ₹{(incentives.total_estimated_max || 0).toLocaleString('en-IN')}
+                </span>
+              )}
+              {incentives.total_verified_final !== null && incentives.total_verified_final !== undefined && (
+                <span className="pill green" style={{ fontSize: '0.75rem' }}>
+                  Verified: ₹{Number(incentives.total_verified_final).toLocaleString('en-IN')}
+                </span>
+              )}
+              <button
+                type="button"
+                className="btn-secondary small"
+                onClick={() => setShowSlabDetails((v) => !v)}
+                style={{ padding: '0.25rem 0.6rem', fontSize: '0.76rem' }}
+              >
+                {showSlabDetails ? 'Hide Slabs' : 'View Slabs'}
+              </button>
+            </div>
+          </div>
+
+          <p className="muted" style={{ margin: '0.35rem 0 0.6rem', fontSize: '0.78rem' }}>
+            <i className="fas fa-circle-info" /> Direct leads earn 100%; Channel Partner leads earn 60% (40% to partner). Final payout is verified by Finance at batch end.
+          </p>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.6rem' }}>
+            {(incentives.programs || []).map((ip) => (
+              <div key={ip.program_id} style={{ background: 'rgba(255,255,255,0.75)', borderRadius: '0.65rem', padding: '0.65rem 0.8rem', border: '1px solid #e2e8f0' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 700, fontSize: '0.86rem', color: '#0f172a' }}>
+                  <span>{ip.program_name} {ip.batch_name ? `· ${ip.batch_name}` : ''}</span>
+                  <span style={{ color: '#059669' }}>₹{(ip.estimated_net_amount ?? ip.estimated_max_amount ?? 0).toLocaleString('en-IN')}</span>
+                </div>
+                <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: '0.25rem' }}>
+                  Batch Sales: <b>{ip.sales_count}</b>
+                  {(ip.channel_partner_sales || 0) > 0 ? ` (Direct: ${ip.direct_sales || 0} · Partner: ${ip.channel_partner_sales})` : ''}
+                  {ip.current_rate > 0 ? ` · Slab: ₹${ip.current_rate.toLocaleString('en-IN')}` : ' · Starter slab'}
+                </div>
+                {ip.next_slab ? (
+                  <div style={{ fontSize: '0.76rem', color: '#2563eb', fontWeight: 600, marginTop: '0.2rem' }}>
+                    🔥 {ip.next_slab.sales_needed} more sale{ip.next_slab.sales_needed > 1 ? 's' : ''} to unlock ₹{ip.next_slab.rate_per_sale.toLocaleString('en-IN')}/sale!
+                  </div>
+                ) : ip.sales_count > 0 ? (
+                  <div style={{ fontSize: '0.76rem', color: '#059669', fontWeight: 700, marginTop: '0.2rem' }}>
+                    🏆 Top slab unlocked (₹{ip.current_rate.toLocaleString('en-IN')}/sale)!
+                  </div>
+                ) : null}
+                {ip.payout_record?.final_actual_amount !== null && ip.payout_record?.final_actual_amount !== undefined && (
+                  <div style={{ marginTop: '0.35rem', paddingTop: '0.35rem', borderTop: '1px dashed #cbd5e1', fontSize: '0.78rem', fontWeight: 700, color: '#0f766e' }}>
+                    ✅ Finance Verified: ₹{Number(ip.payout_record.final_actual_amount).toLocaleString('en-IN')} ({ip.payout_record.status?.toUpperCase()})
+                    {ip.payout_record.channel_deduction > 0 ? ` · Partner Deduction: ₹${ip.payout_record.channel_deduction}` : ''}
+                  </div>
+                )}
+
+                {showSlabDetails && (ip.breakdown || []).length > 0 && (
+                  <div style={{ marginTop: '0.5rem', fontSize: '0.75rem', borderTop: '1px solid #e2e8f0', paddingTop: '0.4rem' }}>
+                    {ip.breakdown.map((b, idx) => (
+                      <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.12rem 0', color: b.unlocked ? '#0f172a' : '#94a3b8', fontWeight: b.count_in_slab > 0 ? 700 : 400 }}>
+                        <span>{b.label} (₹{b.rate_per_sale})</span>
+                        <span>{b.count_in_slab > 0 ? `${b.count_in_slab} × ₹${b.rate_per_sale} = ₹${b.amount.toLocaleString('en-IN')}` : '—'}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {(incentives.historical_payouts || []).length > 0 && (
+            <div style={{ marginTop: '0.75rem', paddingTop: '0.65rem', borderTop: '1px solid #cbd5e1' }}>
+              <div style={{ fontSize: '0.8rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.4rem' }}>
+                <i className="fas fa-receipt" style={{ color: '#059669' }} /> Verified Batch Payout History
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.45rem' }}>
+                {incentives.historical_payouts.map((hp) => (
+                  <div key={hp.id} style={{ background: 'rgba(255,255,255,0.85)', borderRadius: '0.55rem', padding: '0.45rem 0.65rem', border: '1px solid #e2e8f0', fontSize: '0.76rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
+                      <span>{hp.program_name} · {hp.batch_name}</span>
+                      <span style={{ color: '#059669' }}>
+                        {hp.final_actual_amount !== null && hp.final_actual_amount !== undefined ? `₹${Number(hp.final_actual_amount).toLocaleString('en-IN')}` : 'Pending'}
+                      </span>
+                    </div>
+                    <div className="muted" style={{ fontSize: '0.72rem', marginTop: '0.15rem' }}>
+                      Status: <b>{String(hp.status || 'estimated').toUpperCase()}</b>
+                      {hp.channel_deduction > 0 ? ` · Partner Ded: ₹${hp.channel_deduction}` : ''}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Today's Scoreboard Chips */}
       <section className="counselor-metrics">
         <div className="metric-card sales">
@@ -1263,6 +1407,47 @@ export default function CounselorPage() {
         <div className="panel-title-row">
           <h3><i className="fas fa-bolt text-amber" /> Quick Action · 1-Tap Status Logger</h3>
           <span className="muted"><i className="fas fa-broadcast-tower" /> Updates reflect on 108" TV live</span>
+        </div>
+
+        {assignedPrograms.length > 1 && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap', marginBottom: '0.75rem', padding: '0.5rem 0.65rem', background: '#eff6ff', borderRadius: '0.7rem', border: '1px solid #bfdbfe' }}>
+            <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#1e3a8a' }}>
+              <i className="fas fa-layer-group" /> Log under Program:
+            </span>
+            {assignedPrograms.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setSelectedProgramId(p.id)}
+                className={selectedProgramId === p.id ? 'btn-primary small' : 'btn-secondary small'}
+                style={{ padding: '0.3rem 0.75rem', fontSize: '0.8rem' }}
+              >
+                {p.name}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap', marginBottom: '0.75rem', padding: '0.45rem 0.65rem', background: '#f8fafc', borderRadius: '0.7rem', border: '1px solid #e2e8f0' }}>
+          <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#334155' }}>
+            <i className="fas fa-handshake" /> Lead Source:
+          </span>
+          <button
+            type="button"
+            onClick={() => setLeadSource('direct')}
+            className={leadSource === 'direct' ? 'btn-primary small' : 'btn-secondary small'}
+            style={{ padding: '0.28rem 0.7rem', fontSize: '0.78rem' }}
+          >
+            Direct Lead (100%)
+          </button>
+          <button
+            type="button"
+            onClick={() => setLeadSource('channel_partner')}
+            className={leadSource === 'channel_partner' ? 'btn-primary small' : 'btn-secondary small'}
+            style={{ padding: '0.28rem 0.7rem', fontSize: '0.78rem', background: leadSource === 'channel_partner' ? '#7c3aed' : undefined }}
+          >
+            Channel Partner (60% / 40%)
+          </button>
         </div>
 
         <div className="lead-ref-bar">

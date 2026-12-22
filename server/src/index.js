@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
 import cors from 'cors';
 import helmet from 'helmet';
+import compression from 'compression';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const serverDir = path.resolve(__dirname, '..');
@@ -15,7 +16,7 @@ dotenv.config({ path: path.join(serverDir, '.env') });
 dotenv.config({ path: path.join(rootDir, '.env') });
 dotenv.config();
 
-import { uploadsDir, db } from './db.js';
+import { uploadsDir, db, ensureDefaultBatches } from './db.js';
 import fs from 'node:fs';
 import { verifyToken, tvOrAuth } from './auth.js';
 import { getSnapshot } from './services/dashboard.js';
@@ -24,7 +25,9 @@ import eventRoutes from './routes/events.js';
 import adminRoutes from './routes/admin.js';
 import profileRoutes from './routes/profile.js';
 import tlRoutes from './routes/tl.js';
+import financeRoutes from './routes/finance.js';
 import { cloudSync } from './services/cloudSync.js';
+import { seedDefaultIncentiveSlabs, ensureDefaultUserPrograms } from './services/incentives.js';
 
 const origins = process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : true;
 
@@ -34,6 +37,7 @@ export const io = new Server(server, { cors: { origin: origins } });
 app.set('io', io);
 
 app.use(helmet({ contentSecurityPolicy: false }));
+app.use(compression({ threshold: 512 }));
 app.use(cors({ origin: origins }));
 app.use(express.json({ limit: '12mb' }));
 
@@ -50,8 +54,12 @@ io.use((socket, next) => {
 });
 io.on('connection', (socket) => socket.emit('snapshot', getSnapshot()));
 
-/* Heartbeat: keeps TVs fresh, proves the link is alive, rolls over at midnight */
-const heartbeatTimer = setInterval(() => io.emit('snapshot', getSnapshot()), 30_000);
+/* Heartbeat: keeps TVs fresh only when clients are connected (idle-aware) */
+const heartbeatTimer = setInterval(() => {
+  if (io.engine.clientsCount > 0) {
+    io.emit('snapshot', getSnapshot());
+  }
+}, 30_000);
 if (heartbeatTimer.unref) heartbeatTimer.unref();
 
 /* Automated daily rolling backup */
@@ -83,8 +91,13 @@ setTimeout(runDailyBackup, 5000); // Quick initial backup verification on start
 
 /* Tier 2 Cloud PostgreSQL Hybrid Sync Engine */
 if (process.env.NODE_ENV !== 'test') {
+  seedDefaultIncentiveSlabs();
+  ensureDefaultUserPrograms();
   cloudSync.init()
     .then(() => {
+      ensureDefaultBatches();
+      seedDefaultIncentiveSlabs();
+      ensureDefaultUserPrograms();
       if (cloudSync.connected) io.emit('snapshot', getSnapshot());
     })
     .catch((err) => console.error('[CloudSync] Init error:', err.message));
@@ -96,6 +109,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/profile', profileRoutes);
 app.use('/api/tl', tlRoutes);
+app.use('/api/finance', financeRoutes);
 app.use('/api', eventRoutes);
 
 /* Explicit JSON 404 handler for any unhandled /api/* routes */
@@ -103,12 +117,13 @@ app.use('/api', (req, res) => {
   res.status(404).json({ error: `API route ${req.method} ${req.originalUrl} not found` });
 });
 
-/* Serve the built React app */
+/* Serve the built React app with immutable asset caching */
 const dist = path.resolve(__dirname, '../../client/dist');
-app.use(express.static(dist));
+app.use('/assets', express.static(path.join(dist, 'assets'), { maxAge: '7d', immutable: true }));
+app.use(express.static(dist, { maxAge: '1h' }));
 
 /* Serve user-uploaded photos & custom sounds (with DB fallback across ephemeral deploys) */
-app.use('/uploads', express.static(uploadsDir));
+app.use('/uploads', express.static(uploadsDir, { maxAge: '7d' }));
 app.get('/uploads/:filename', (req, res) => {
   const filename = path.basename(req.params.filename || '');
   if (!filename) return res.status(404).end();
