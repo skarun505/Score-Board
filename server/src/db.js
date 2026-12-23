@@ -544,3 +544,72 @@ export function getTlInactiveCounselors(tlId, today = businessDate()) {
   };
 }
 
+/**
+ * Automatically split any combined "Program A / Program B" programs onto their individual
+ * programs for every assigned counselor, then deactivate & pause the combined row.
+ * Historical events and batches are preserved.
+ */
+export function cleanupCombinedPrograms(cloudSync = null) {
+  const combined = db.prepare("SELECT * FROM programs WHERE active = 1 AND name LIKE '%/%'").all();
+  if (!combined.length) return { cleaned: 0, reassigned: 0 };
+
+  const singles = db.prepare("SELECT * FROM programs WHERE active = 1 AND name NOT LIKE '%/%'").all();
+  const findMatch = (rawPart) => {
+    const part = rawPart.trim().toLowerCase();
+    if (!part) return null;
+    return (
+      singles.find((s) => s.name.trim().toLowerCase() === part) ||
+      singles.find((s) => s.name.trim().toLowerCase().includes(part)) ||
+      singles.find((s) => part.includes(s.name.trim().toLowerCase())) ||
+      null
+    );
+  };
+
+  let cleaned = 0;
+  let reassigned = 0;
+  const today = businessDate();
+
+  for (const cp of combined) {
+    const parts = cp.name.split('/').map((x) => x.trim()).filter(Boolean);
+    const matchedIds = [...new Set(parts.map(findMatch).filter(Boolean).map((m) => m.id))];
+
+    const affectedUsers = db.prepare(`
+      SELECT DISTINCT u.id, u.program_id
+      FROM users u
+      LEFT JOIN user_programs up ON up.user_id = u.id
+      WHERE u.active = 1 AND (u.program_id = ? OR up.program_id = ?)
+    `).all(cp.id, cp.id);
+
+    const insUP = db.prepare('INSERT OR IGNORE INTO user_programs (user_id, program_id) VALUES (?, ?)');
+    for (const u of affectedUsers) {
+      if (matchedIds.length) {
+        for (const mid of matchedIds) {
+          insUP.run(u.id, mid);
+          if (cloudSync) cloudSync.queueMutation('user_programs', 'UPSERT', { user_id: u.id, program_id: mid });
+        }
+        if (u.program_id === cp.id) {
+          db.prepare('UPDATE users SET program_id = ? WHERE id = ?').run(matchedIds[0], u.id);
+          const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(u.id);
+          if (updatedUser && cloudSync) cloudSync.queueMutation('users', 'UPSERT', updatedUser);
+        }
+        reassigned++;
+      }
+      db.prepare('DELETE FROM user_programs WHERE user_id = ? AND program_id = ?').run(u.id, cp.id);
+    }
+
+    db.prepare('UPDATE programs SET active = 0, paused = 1 WHERE id = ?').run(cp.id);
+    db.prepare('UPDATE batches SET active = 0, end_date = COALESCE(end_date, ?) WHERE program_id = ? AND active = 1').run(today, cp.id);
+
+    if (cloudSync) {
+      const updatedProg = db.prepare('SELECT * FROM programs WHERE id = ?').get(cp.id);
+      if (updatedProg) cloudSync.queueMutation('programs', 'UPSERT', updatedProg);
+    }
+    cleaned++;
+  }
+
+  if (cleaned > 0) {
+    console.log(`🧹 [Cleanup] Retired ${cleaned} combined "A / B" program(s) and reassigned ${reassigned} counselor(s) to individual programs.`);
+  }
+  return { cleaned, reassigned };
+}
+

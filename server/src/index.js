@@ -16,7 +16,7 @@ dotenv.config({ path: path.join(serverDir, '.env') });
 dotenv.config({ path: path.join(rootDir, '.env') });
 dotenv.config();
 
-import { uploadsDir, db, ensureDefaultBatches } from './db.js';
+import { uploadsDir, db, ensureDefaultBatches, cleanupCombinedPrograms } from './db.js';
 import fs from 'node:fs';
 import { verifyToken, tvOrAuth } from './auth.js';
 import { getSnapshot } from './services/dashboard.js';
@@ -99,6 +99,7 @@ if (process.env.NODE_ENV !== 'test') {
   cloudSync.init()
     .then(() => {
       ensureDefaultBatches();
+      cleanupCombinedPrograms(cloudSync);
       seedDefaultIncentiveSlabs();
       ensureDefaultUserPrograms();
       if (cloudSync.connected) io.emit('snapshot', getSnapshot());
