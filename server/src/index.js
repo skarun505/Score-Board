@@ -48,8 +48,8 @@ io.use((socket, next) => {
   try {
     if (token) { verifyToken(token); return next(); }
   } catch { /* fall through */ }
-  // If no auth key or token was passed (e.g. standard local browser visiting /tv), allow TV live view
-  if (!tvKey && !token) return next();
+  // Keyless local TV access is only permitted when explicitly opted in via ALLOW_PUBLIC_TV=true
+  if (!tvKey && !token && process.env.ALLOW_PUBLIC_TV === 'true') return next();
   next(new Error('unauthorized'));
 });
 io.on('connection', (socket) => socket.emit('snapshot', getSnapshot()));
@@ -85,9 +85,12 @@ const runDailyBackup = () => {
     console.error('Backup directory error:', e);
   }
 };
-const backupTimer = setInterval(runDailyBackup, 24 * 3600 * 1000);
-if (backupTimer.unref) backupTimer.unref();
-setTimeout(runDailyBackup, 5000); // Quick initial backup verification on start
+if (process.env.NODE_ENV !== 'test') {
+  const backupTimer = setInterval(runDailyBackup, 24 * 3600 * 1000);
+  if (backupTimer.unref) backupTimer.unref();
+  const initBackupTimer = setTimeout(runDailyBackup, 5000); // Quick initial backup verification on start
+  if (initBackupTimer.unref) initBackupTimer.unref();
+}
 
 /* Tier 2 Cloud PostgreSQL Hybrid Sync Engine */
 if (process.env.NODE_ENV !== 'test') {

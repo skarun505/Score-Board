@@ -1118,8 +1118,33 @@ export default function AdminPage() {
                     <td>#{p.id}</td>
                     <td><b>{p.name}</b></td>
                     <td><span className="pill blue">{p.daily_target} sales</span></td>
-                    <td>{p.active ? <span className="pill green">Active</span> : <span className="pill red">Inactive</span>}</td>
                     <td>
+                      {!p.active ? (
+                        <span className="pill red">Inactive</span>
+                      ) : p.paused ? (
+                        <span className="pill amber">Paused on TV</span>
+                      ) : (
+                        <span className="pill green">Live</span>
+                      )}
+                    </td>
+                    <td style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                      <button
+                        className="btn-sm"
+                        style={p.paused
+                          ? { background: '#dcfce7', color: '#166534', borderColor: '#86efac' }
+                          : { background: '#fef3c7', color: '#92400e', borderColor: '#fcd34d' }}
+                        onClick={async () => {
+                          const nextPaused = !p.paused;
+                          await api(`/api/admin/programs/${p.id}`, {
+                            method: 'PATCH',
+                            token,
+                            body: { paused: nextPaused ? 1 : 0 },
+                          });
+                          fetchAll();
+                        }}
+                      >
+                        <i className={`fas ${p.paused ? 'fa-play' : 'fa-pause'}`} /> {p.paused ? 'Resume TV' : 'Pause TV'}
+                      </button>
                       <button
                         className="btn-sm"
                         onClick={async () => {

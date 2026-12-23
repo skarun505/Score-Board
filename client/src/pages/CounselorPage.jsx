@@ -324,12 +324,33 @@ function CounselorLogin({ onLogin }) {
   );
 }
 
-/* ─── Counselor Wheel of Fortune / Mystery Bonus Modal ─── */
-function CounselorWheelModal({ token, onClose, onWon }) {
+/* ─── Counselor Wheel of Fortune / Mystery Bonus Modal (120+ Perks) ─── */
+const WHEEL_RARITY_STYLES = {
+  Common:    { bg: 'linear-gradient(135deg, #f1f5f9, #e2e8f0)', border: '#94a3b8', badge: '#475569', text: '#1e293b' },
+  Rare:      { bg: 'linear-gradient(135deg, #e0f2fe, #bae6fd)', border: '#0284c7', badge: '#0369a1', text: '#0c4a6e' },
+  Epic:      { bg: 'linear-gradient(135deg, #f3e8ff, #e9d5ff)', border: '#9333ea', badge: '#7e22ce', text: '#581c87' },
+  Legendary: { bg: 'linear-gradient(135deg, #fef3c7, #fde68a)', border: '#f59e0b', badge: '#b45309', text: '#78350f' },
+  Mythic:    { bg: 'linear-gradient(135deg, #ffe4e6, #fecdd3 50%, #fef08a)', border: '#e11d48', badge: '#be123c', text: '#881337' },
+};
+
+function CounselorWheelModal({ token, spinsRemaining, onSpinsChange, onClose, onWon }) {
   const [spinning, setSpinning] = useState(false);
   const [wonPerk, setWonPerk] = useState(null);
   const [err, setErr] = useState('');
   const [rotation, setRotation] = useState(0);
+  const [wheelInfo, setWheelInfo] = useState(null);
+  const [teaserText, setTeaserText] = useState('');
+  const [history, setHistory] = useState([]);
+  const teaserTimerRef = useRef(null);
+
+  useEffect(() => {
+    api('/api/counselor/wheel-info', { token })
+      .then((d) => setWheelInfo(d))
+      .catch(() => {});
+    return () => {
+      if (teaserTimerRef.current) clearInterval(teaserTimerRef.current);
+    };
+  }, [token]);
 
   async function spin() {
     if (spinning) return;
@@ -337,25 +358,45 @@ function CounselorWheelModal({ token, onClose, onWon }) {
     setErr('');
     setWonPerk(null);
 
-    const extraRot = 1440 + Math.floor(Math.random() * 360);
+    const previewPool = wheelInfo?.preview?.length
+      ? wheelInfo.preview
+      : ['☕ Free Coffee', '🚀 Early Logout', '⭐ 108" TV Star', '💎 Floor Jackpot', '🍕 Pizza Treat', '🎧 Floor DJ'];
+    let idx = 0;
+    setTeaserText(previewPool[0]);
+    if (teaserTimerRef.current) clearInterval(teaserTimerRef.current);
+    teaserTimerRef.current = setInterval(() => {
+      idx = (idx + 1) % previewPool.length;
+      setTeaserText(previewPool[idx]);
+    }, 110);
+
+    const extraRot = 1800 + Math.floor(Math.random() * 360);
     setRotation((r) => r + extraRot);
 
     try {
       const res = await api('/api/counselor/spin-wheel', { method: 'POST', token });
       setTimeout(() => {
+        if (teaserTimerRef.current) clearInterval(teaserTimerRef.current);
+        setTeaserText('');
         setWonPerk(res.perk);
+        setHistory((h) => [res.perk, ...h].slice(0, 4));
         setSpinning(false);
+        spawnConfetti(document.body);
+        if (onSpinsChange && typeof res.spins_remaining === 'number') onSpinsChange(res.spins_remaining);
         if (onWon) onWon(res.perk);
       }, 3000);
     } catch (e) {
+      if (teaserTimerRef.current) clearInterval(teaserTimerRef.current);
+      setTeaserText('');
       setErr(e.message || 'Failed to spin');
       setSpinning(false);
     }
   }
 
+  const rarityStyle = wonPerk ? (WHEEL_RARITY_STYLES[wonPerk.rarity] || WHEEL_RARITY_STYLES.Common) : null;
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modern-modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '440px', textAlign: 'center' }}>
+      <div className="modern-modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '470px', textAlign: 'center' }}>
         <div className="modal-header-row">
           <div className="modal-title">
             <i className="fas fa-dharmachakra text-amber fa-spin-pulse"></i>
@@ -364,21 +405,31 @@ function CounselorWheelModal({ token, onClose, onWon }) {
           <button className="modal-close-btn" onClick={onClose}>×</button>
         </div>
 
-        <p style={{ fontSize: '0.88rem', color: '#64748b', margin: '0.4rem 0 1rem' }}>
-          Exclusive office perk unlocked for closing sales today!
-        </p>
+        <div style={{ display: 'flex', justifyContent: 'center', gap: '0.4rem', flexWrap: 'wrap', margin: '0.35rem 0 0.85rem' }}>
+          <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '0.18rem 0.55rem', borderRadius: '99px', background: '#fef3c7', color: '#92400e', border: '1px solid #f59e0b' }}>
+            🎰 {wheelInfo?.total_perks || 120}+ Rewards Inside
+          </span>
+          <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '0.18rem 0.55rem', borderRadius: '99px', background: (spinsRemaining ?? 0) > 0 ? '#d1fae5' : '#fee2e2', color: (spinsRemaining ?? 0) > 0 ? '#065f46' : '#991b1b', border: `1px solid ${(spinsRemaining ?? 0) > 0 ? '#10b981' : '#f87171'}` }}>
+            {(spinsRemaining ?? 0) > 0 ? `${spinsRemaining} spin${spinsRemaining === 1 ? '' : 's'} left today` : '0 spins left · close 1 sale'}
+          </span>
+          <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.18rem 0.55rem', borderRadius: '99px', background: '#f1f5f9', color: '#475569' }}>Common</span>
+          <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.18rem 0.55rem', borderRadius: '99px', background: '#e0f2fe', color: '#0369a1' }}>Rare</span>
+          <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.18rem 0.55rem', borderRadius: '99px', background: '#f3e8ff', color: '#7e22ce' }}>Epic</span>
+          <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.18rem 0.55rem', borderRadius: '99px', background: '#fef3c7', color: '#b45309' }}>Legendary</span>
+          <span style={{ fontSize: '0.72rem', fontWeight: 800, padding: '0.18rem 0.55rem', borderRadius: '99px', background: '#ffe4e6', color: '#be123c' }}>Mythic</span>
+        </div>
 
-        {/* Visual Wheel Display */}
-        <div style={{ position: 'relative', width: '210px', height: '210px', margin: '0 auto 1.2rem' }}>
+        {/* Visual 12-Slice Glowing Wheel */}
+        <div style={{ position: 'relative', width: '216px', height: '216px', margin: '0 auto 0.9rem' }}>
           <div style={{
             position: 'absolute',
-            top: '-12px',
+            top: '-13px',
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 10,
-            fontSize: '1.5rem',
+            fontSize: '1.6rem',
             color: '#dc2626',
-            filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.3))'
+            filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.35))'
           }}>
             ▼
           </div>
@@ -387,18 +438,20 @@ function CounselorWheelModal({ token, onClose, onWon }) {
             width: '100%',
             height: '100%',
             borderRadius: '50%',
-            border: '6px solid #1e293b',
-            boxShadow: '0 0 25px rgba(245, 158, 11, 0.4)',
-            transition: 'transform 3s cubic-bezier(0.15, 0.9, 0.25, 1)',
+            border: '6px solid #0f172a',
+            boxShadow: spinning
+              ? '0 0 36px rgba(245, 158, 11, 0.75), 0 0 14px rgba(225, 29, 72, 0.45)'
+              : '0 0 24px rgba(245, 158, 11, 0.4)',
+            transition: 'transform 3s cubic-bezier(0.15, 0.9, 0.25, 1), box-shadow 0.3s ease',
             transform: `rotate(${rotation}deg)`,
-            background: 'conic-gradient(#d97706 0deg 60deg, #8b5cf6 60deg 120deg, #10b981 120deg 180deg, #f59e0b 180deg 240deg, #3b82f6 240deg 300deg, #ec4899 300deg 360deg)',
+            background: 'conic-gradient(#d97706 0deg 30deg, #8b5cf6 30deg 60deg, #10b981 60deg 90deg, #f59e0b 90deg 120deg, #3b82f6 120deg 150deg, #ec4899 150deg 180deg, #e11d48 180deg 210deg, #06b6d4 210deg 240deg, #eab308 240deg 270deg, #7c3aed 270deg 300deg, #16a34a 300deg 330deg, #f97316 330deg 360deg)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
           }}>
             <div style={{
-              width: '48px',
-              height: '48px',
+              width: '54px',
+              height: '54px',
               background: '#0f172a',
               borderRadius: '50%',
               border: '3px solid #f8fafc',
@@ -406,43 +459,87 @@ function CounselorWheelModal({ token, onClose, onWon }) {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              fontSize: '1.2rem',
-              fontWeight: 900
+              fontSize: '1.35rem',
+              fontWeight: 900,
+              boxShadow: '0 0 12px rgba(245, 158, 11, 0.6)',
             }}>
-              ★
+              {spinning ? '🎰' : '★'}
             </div>
           </div>
         </div>
 
-        {wonPerk && (
+        {/* Live Rolling Teaser while Spinning */}
+        {spinning && teaserText && (
           <div style={{
-            background: 'linear-gradient(135deg, #fef3c7 0%, #fef9c3 100%)',
-            border: '2px solid #f59e0b',
-            borderRadius: '0.85rem',
-            padding: '1rem',
-            marginBottom: '1rem',
+            background: '#0f172a',
+            color: '#fde047',
+            borderRadius: '0.65rem',
+            padding: '0.5rem 0.9rem',
+            marginBottom: '0.85rem',
+            fontWeight: 800,
+            fontSize: '0.92rem',
+            letterSpacing: '0.02em',
           }}>
-            <div style={{ fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', color: '#b45309' }}>
-              {wonPerk.rarity} REWARD UNLOCKED!
+            {teaserText}
+          </div>
+        )}
+
+        {/* Rarity-Themed Reward Card */}
+        {wonPerk && rarityStyle && (
+          <div style={{
+            background: rarityStyle.bg,
+            border: `2.5px solid ${rarityStyle.border}`,
+            borderRadius: '0.85rem',
+            padding: '0.95rem 1rem',
+            marginBottom: '0.9rem',
+            boxShadow: `0 6px 18px ${rarityStyle.border}33`,
+          }}>
+            <div style={{ fontSize: '0.72rem', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.06em', color: rarityStyle.badge }}>
+              ✨ {wonPerk.rarity} REWARD UNLOCKED!
             </div>
-            <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#92400e', marginTop: '0.2rem' }}>
+            <div style={{ fontSize: '1.18rem', fontWeight: 900, color: rarityStyle.text, marginTop: '0.25rem' }}>
               {wonPerk.label}
             </div>
           </div>
         )}
 
-        {err && <div className="modal-err-box" style={{ marginBottom: '1rem' }}><i className="fas fa-circle-exclamation" /> {err}</div>}
+        {/* Session Recent Wins */}
+        {history.length > 0 && !spinning && (
+          <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap', justifyContent: 'center', marginBottom: '0.85rem' }}>
+            {history.map((item, i) => (
+              <span key={`${item.id}-${i}`} style={{
+                fontSize: '0.68rem',
+                fontWeight: 700,
+                padding: '0.16rem 0.5rem',
+                borderRadius: '99px',
+                background: '#f8fafc',
+                border: '1px solid #cbd5e1',
+                color: '#334155',
+              }}>
+                {item.label}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {err && <div className="modal-err-box" style={{ marginBottom: '0.9rem' }}><i className="fas fa-circle-exclamation" /> {err}</div>}
 
         <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'center' }}>
           <button type="button" className="btn-secondary" onClick={onClose}>Close</button>
           <button
             type="button"
             className="btn-primary"
-            disabled={spinning}
+            disabled={spinning || (spinsRemaining ?? 0) < 1}
             onClick={spin}
-            style={{ background: 'linear-gradient(135deg, #f59e0b, #d97706)', borderColor: '#d97706', fontWeight: 800 }}
+            style={{ background: (spinsRemaining ?? 0) > 0 ? 'linear-gradient(135deg, #f59e0b, #d97706)' : '#94a3b8', borderColor: (spinsRemaining ?? 0) > 0 ? '#d97706' : '#94a3b8', fontWeight: 800 }}
           >
-            {spinning ? <><i className="fas fa-spinner fa-spin" /> Spinning…</> : <><i className="fas fa-play" /> Spin the Wheel!</>}
+            {spinning
+              ? <><i className="fas fa-spinner fa-spin" /> Rolling…</>
+              : (spinsRemaining ?? 0) < 1
+                ? <><i className="fas fa-lock" /> Close 1 Sale to Spin</>
+                : wonPerk
+                  ? <><i className="fas fa-rotate" /> Spin Again!</>
+                  : <><i className="fas fa-play" /> Spin the Wheel!</>}
           </button>
         </div>
       </div>
@@ -711,6 +808,7 @@ export default function CounselorPage() {
   const [rankTier, setRankTier] = useState(null);
   const [isOnFire, setIsOnFire] = useState(false);
   const [canSpinWheel, setCanSpinWheel] = useState(false);
+  const [spinsRemaining, setSpinsRemaining] = useState(0);
   const [loginStreak, setLoginStreak] = useState(null);
   const [batchHistory, setBatchHistory] = useState([]);
   const [lifetimeStats, setLifetimeStats] = useState(null);
@@ -737,6 +835,7 @@ export default function CounselorPage() {
     setRankTier(null);
     setIsOnFire(false);
     setCanSpinWheel(false);
+    setSpinsRemaining(0);
     setLoginStreak(null);
   }
 
@@ -755,6 +854,7 @@ export default function CounselorPage() {
       setRankTier(data.rank_tier);
       setIsOnFire(data.is_on_fire);
       setCanSpinWheel(data.can_spin_wheel);
+      setSpinsRemaining(typeof data.spins_remaining === 'number' ? data.spins_remaining : (data.can_spin_wheel ? 1 : 0));
       setLoginStreak(data.login_streak);
       setBatchHistory(data.batch_history || []);
       setLifetimeStats(data.lifetime_stats || null);
@@ -1013,6 +1113,11 @@ export default function CounselorPage() {
       {showWheelModal && (
         <CounselorWheelModal
           token={token}
+          spinsRemaining={spinsRemaining}
+          onSpinsChange={(n) => {
+            setSpinsRemaining(n);
+            setCanSpinWheel(n > 0);
+          }}
           onWon={(perk) => {
             loadData();
             if (window.confetti) window.confetti();
@@ -1046,6 +1151,16 @@ export default function CounselorPage() {
             <div className="counselor-meta">
               <span className="prog-pill"><i className="fas fa-building" /> {programName}</span>
               <span className="tl-pill"><i className="fas fa-user-tie" /> TL: {tlName}</span>
+              {stats?.rank_today === 1 && (stats?.sales_today || 0) > 0 && (
+                <span className="prog-pill" style={{ background: '#fef3c7', color: '#92400e', border: '1px solid #f59e0b', fontWeight: 800 }}>
+                  👑 #1 Today — Hold the crown!
+                </span>
+              )}
+              {stats?.rank_today > 1 && (
+                <span className="prog-pill" style={{ background: '#e0f2fe', color: '#0369a1', fontWeight: 700 }}>
+                  ⚡ Chase #{stats.rank_today - 1} today!
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -1217,7 +1332,7 @@ export default function CounselorPage() {
             title={canSpinWheel ? 'Spin the Wheel of Fortune!' : 'Close at least 1 sale today to unlock the wheel'}
           >
             <i className="fas fa-dharmachakra" />
-            <span>Spin Wheel</span>
+            <span>{canSpinWheel ? `Spin Wheel (${spinsRemaining})` : 'Spin Wheel'}</span>
           </button>
         </div>
       </div>

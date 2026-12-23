@@ -225,6 +225,7 @@ router.get('/counselor/me', requireAuth(['telecaller', 'tl', 'admin']), (req, re
   ensureDefaultUserPrograms();
   const assignedPrograms = getCounselorPrograms(tcId);
   const incentives = getCounselorIncentiveSummary(tcId);
+  const spinStatus = getWheelSpinStatus(tcId, today, stats.sales_today || 0);
 
   res.json({
     user,
@@ -234,7 +235,10 @@ router.get('/counselor/me', requireAuth(['telecaller', 'tl', 'admin']), (req, re
     recent_sales_last_hour: recentSalesHour,
     badges: counselorBadges,
     login_streak: loginStreak,
-    can_spin_wheel: (stats.sales_today || 0) >= 1,
+    can_spin_wheel: spinStatus.spins_remaining > 0,
+    spins_used: spinStatus.spins_used,
+    spins_remaining: spinStatus.spins_remaining,
+    spins_earned: spinStatus.spins_earned,
     recent,
     active_batch: activeBatchSummary,
     lifetime_stats: lifetimeStats,
@@ -245,14 +249,193 @@ router.get('/counselor/me', requireAuth(['telecaller', 'tl', 'admin']), (req, re
   });
 });
 
+// Zero-storage in-memory tracker: 1 Wheel spin earned per sale closed today.
+const dailyWheelSpins = new Map();
+
+function getWheelSpinStatus(tcId, today, salesToday) {
+  // Prune old date keys lazily so memory stays tiny
+  if (dailyWheelSpins.size > 500) {
+    for (const k of dailyWheelSpins.keys()) {
+      if (!k.startsWith(`${today}:`)) dailyWheelSpins.delete(k);
+    }
+  }
+  const key = `${today}:${tcId}`;
+  const used = dailyWheelSpins.get(key) || 0;
+  const earned = Math.max(0, salesToday || 0);
+  const remaining = Math.max(0, earned - used);
+  return { key, spins_earned: earned, spins_used: used, spins_remaining: remaining };
+}
+
+// 120 fun, office-friendly perks across 5 weighted rarity tiers (Common -> Mythic).
+// Zero DB storage — kept in memory and broadcast live to the 108" TV on every spin.
 const WHEEL_PERKS = [
-  { id: 'coffee', label: '☕ Team Leader Buys You Coffee', rarity: 'Rare', icon: 'fa-mug-hot', color: '#d97706' },
-  { id: 'applause', label: '👏 Floor-Wide Standing Ovation', rarity: 'Legendary', icon: 'fa-hands-clapping', color: '#8b5cf6' },
-  { id: 'early_break', label: '🚀 15-Minute Early Friday Logout', rarity: 'Epic', icon: 'fa-rocket', color: '#10b981' },
+  // ── COMMON (35) ──
+  { id: 'choc', label: '🍫 Gourmet Chocolate Bar', rarity: 'Common', icon: 'fa-cookie-bite', color: '#ec4899' },
+  { id: 'chai', label: '🍵 Hot Masala Chai Treat', rarity: 'Common', icon: 'fa-mug-hot', color: '#d97706' },
+  { id: 'samosa', label: '🥟 Hot Samosa & Chutney Break', rarity: 'Common', icon: 'fa-utensils', color: '#ea580c' },
+  { id: 'cookies', label: '🍪 Fresh Cookie Pack at Desk', rarity: 'Common', icon: 'fa-cookie', color: '#b45309' },
+  { id: 'chips', label: '🍟 Crispy Chips / Snack Bag', rarity: 'Common', icon: 'fa-bag-shopping', color: '#ca8a04' },
+  { id: 'cold_drink', label: '🥤 Chilled Soft Drink / Soda', rarity: 'Common', icon: 'fa-bottle-droplet', color: '#0284c7' },
+  { id: 'juice', label: '🧃 Fresh Fruit Juice Box', rarity: 'Common', icon: 'fa-glass-water', color: '#16a34a' },
+  { id: 'ice_cream', label: '🍦 Ice Cream Cup / Cone', rarity: 'Common', icon: 'fa-ice-cream', color: '#f472b6' },
+  { id: 'candy', label: '🍬 Mystery Candy Jar Pick', rarity: 'Common', icon: 'fa-candy-cane', color: '#e11d48' },
+  { id: 'stretch_5', label: '🧘 5-Min Stretch & Walk Pass', rarity: 'Common', icon: 'fa-person-walking', color: '#0d9488' },
+  { id: 'water_break', label: '💧 Hydration + Balcony Fresh Air', rarity: 'Common', icon: 'fa-wind', color: '#06b6d4' },
+  { id: 'song_1', label: '🎵 Pick 1 Floor Hype Song', rarity: 'Common', icon: 'fa-music', color: '#6366f1' },
+  { id: 'high_five', label: '🙌 Round of High-Fives from Team', rarity: 'Common', icon: 'fa-hands-clapping', color: '#8b5cf6' },
+  { id: 'sticky_note', label: '📝 Golden Appreciation Sticky Note', rarity: 'Common', icon: 'fa-note-sticky', color: '#eab308' },
+  { id: 'meme_share', label: '😂 Drop 1 Meme in Team Group', rarity: 'Common', icon: 'fa-face-laugh-squint', color: '#f59e0b' },
+  { id: 'desk_clean', label: '✨ 5-Min Desk Reset Break', rarity: 'Common', icon: 'fa-broom', color: '#14b8a6' },
+  { id: 'shoutout_chat', label: '📣 Team Group Shoutout Post', rarity: 'Common', icon: 'fa-bullhorn', color: '#2563eb' },
+  { id: 'snack_pick', label: '🍿 Pantry First-Pick Rights', rarity: 'Common', icon: 'fa-star', color: '#d97706' },
+  { id: 'coffee_refill', label: '☕ Priority Coffee Machine Pass', rarity: 'Common', icon: 'fa-mug-saucer', color: '#92400e' },
+  { id: 'quote_day', label: '💬 Pick Tomorrow’s Floor Quote', rarity: 'Common', icon: 'fa-quote-left', color: '#4f46e5' },
+  { id: 'emoji_nick', label: '😎 Choose Your Day Emoji Tag', rarity: 'Common', icon: 'fa-icons', color: '#9333ea' },
+  { id: 'fist_bump', label: '👊 TL Fist Bump & Applause', rarity: 'Common', icon: 'fa-hand-fist', color: '#0891b2' },
+  { id: 'popcorn', label: '🍿 Butter Popcorn Tub', rarity: 'Common', icon: 'fa-bowl-food', color: '#ca8a04' },
+  { id: 'mint', label: '🌿 Mint / Gum Pack for Desk', rarity: 'Common', icon: 'fa-leaf', color: '#10b981' },
+  { id: 'tea_time', label: '🫖 5-Min Bonus Tea Sip Break', rarity: 'Common', icon: 'fa-mug-hot', color: '#b45309' },
+  { id: 'pen_upgrade', label: '🖊️ Fancy Pen Upgrade from TL', rarity: 'Common', icon: 'fa-pen-nib', color: '#334155' },
+  { id: 'fun_fact', label: '🧠 Share Today’s Floor Fun Fact', rarity: 'Common', icon: 'fa-lightbulb', color: '#eab308' },
+  { id: 'clap_10', label: '👏 10-Second Floor Clap Wave', rarity: 'Common', icon: 'fa-hands', color: '#7c3aed' },
+  { id: 'window_peek', label: '🌤️ 3-Min Sunlight Refresh Break', rarity: 'Common', icon: 'fa-sun', color: '#f59e0b' },
+  { id: 'photo_bomb', label: '📸 Team Victory Selfie Moment', rarity: 'Common', icon: 'fa-camera', color: '#ec4899' },
+  { id: 'muffin', label: '🧁 Bakery Muffin / Cupcake', rarity: 'Common', icon: 'fa-cake-candles', color: '#db2777' },
+  { id: 'donut', label: '🍩 Glazed Donut Treat', rarity: 'Common', icon: 'fa-circle-dot', color: '#f43f5e' },
+  { id: 'peanuts', label: '🥜 Roasted Masala Peanuts Pack', rarity: 'Common', icon: 'fa-seedling', color: '#a16207' },
+  { id: 'maggi_vibe', label: '🍜 Hot Noodles / Soup Cup', rarity: 'Common', icon: 'fa-bowl-rice', color: '#ea580c' },
+  { id: 'lucky_token', label: '🍀 Lucky Charm Sticker for Desk', rarity: 'Common', icon: 'fa-clover', color: '#16a34a' },
+
+  // ── RARE (30) ──
+  { id: 'tl_coffee', label: '☕ Team Leader Buys You Coffee', rarity: 'Rare', icon: 'fa-mug-hot', color: '#d97706' },
+  { id: 'music_choice', label: '🎧 Control Floor Playlist (30 min)', rarity: 'Rare', icon: 'fa-headphones', color: '#3b82f6' },
+  { id: 'extra_10', label: '⏱️ +10 Min Extra Break Today', rarity: 'Rare', icon: 'fa-stopwatch', color: '#0284c7' },
+  { id: 'cold_coffee', label: '🧋 Iced / Cold Coffee Delivered', rarity: 'Rare', icon: 'fa-whiskey-glass', color: '#0369a1' },
+  { id: 'milkshake', label: '🥤 Thick Milkshake Treat', rarity: 'Rare', icon: 'fa-blender', color: '#ec4899' },
+  { id: 'seat_swap', label: '💺 Favorite Seat Pick for Today', rarity: 'Rare', icon: 'fa-chair', color: '#6366f1' },
+  { id: 'pair_buddy', label: '🤝 Pick Your Power-Hour Buddy', rarity: 'Rare', icon: 'fa-user-group', color: '#0ea5e9' },
+  { id: 'snack_combo', label: '🍱 Double Snack Combo Pack', rarity: 'Rare', icon: 'fa-box-open', color: '#f97316' },
+  { id: 'pizza_slice', label: '🍕 Cheesy Pizza Slice Treat', rarity: 'Rare', icon: 'fa-pizza-slice', color: '#ea580c' },
+  { id: 'burger_bite', label: '🍔 Mini Burger / Roll Treat', rarity: 'Rare', icon: 'fa-burger', color: '#d97706' },
+  { id: 'brownie', label: '🍫 Warm Chocolate Brownie', rarity: 'Rare', icon: 'fa-square', color: '#78350f' },
+  { id: 'lounge_10', label: '🛋️ 10-Min Chill Zone Pass', rarity: 'Rare', icon: 'fa-couch', color: '#0d9488' },
+  { id: 'tl_hype', label: '🎤 TL Gives Live Mic Shoutout', rarity: 'Rare', icon: 'fa-microphone', color: '#2563eb' },
+  { id: 'nickname_day', label: '🏷️ Boss Nickname for the Day', rarity: 'Rare', icon: 'fa-tag', color: '#7c3aed' },
+  { id: 'tv_wave', label: '👋 Live Wave Moment at Floor', rarity: 'Rare', icon: 'fa-tv', color: '#0284c7' },
+  { id: 'game_pick', label: '🎯 Pick Next 5-Min Team Game', rarity: 'Rare', icon: 'fa-gamepad', color: '#8b5cf6' },
+  { id: 'mocktail', label: '🍹 Chilled Mocktail / Lime Soda', rarity: 'Rare', icon: 'fa-martini-glass-citrus', color: '#06b6d4' },
+  { id: 'waffle', label: '🧇 Crispy Waffle Dessert', rarity: 'Rare', icon: 'fa-table-cells', color: '#b45309' },
+  { id: 'momos', label: '🥟 Steamed / Fried Momos Plate', rarity: 'Rare', icon: 'fa-utensils', color: '#dc2626' },
+  { id: 'lassi', label: '🥛 Sweet Lassi / Mango Shake', rarity: 'Rare', icon: 'fa-glass-water', color: '#eab308' },
+  { id: 'pastry', label: '🍰 Bakery Pastry Slice', rarity: 'Rare', icon: 'fa-cake-candles', color: '#db2777' },
+  { id: 'desk_plant', label: '🪴 Cute Mini Desk Vibe Badge', rarity: 'Rare', icon: 'fa-seedling', color: '#15803d' },
+  { id: 'trivia_host', label: '❓ Host Today’s Quick Trivia', rarity: 'Rare', icon: 'fa-circle-question', color: '#4f46e5' },
+  { id: 'bell_dj', label: '🔔 Ring the Sale Bell Twice!', rarity: 'Rare', icon: 'fa-bell', color: '#f59e0b' },
+  { id: 'victory_walk', label: '🚶 Victory Lap Around the Floor', rarity: 'Rare', icon: 'fa-person-running', color: '#10b981' },
+  { id: 'chai_team', label: '🫖 Pick Tomorrow’s Snack Menu', rarity: 'Rare', icon: 'fa-list-check', color: '#ca8a04' },
+  { id: 'insta_reel', label: '🎬 Cameo in Team Celebration Reel', rarity: 'Rare', icon: 'fa-clapperboard', color: '#e11d48' },
+  { id: 'sunglass_hour', label: '🕶️ Cool Shades Hour at Desk', rarity: 'Rare', icon: 'fa-glasses', color: '#1e293b' },
+  { id: 'energy_drink', label: '⚡ Energy Drink / Iced Latte', rarity: 'Rare', icon: 'fa-bolt', color: '#2563eb' },
+  { id: 'fruit_bowl', label: '🍓 Fresh Cut Fruit Bowl', rarity: 'Rare', icon: 'fa-apple-whole', color: '#16a34a' },
+
+  // ── EPIC (25) ──
+  { id: 'early_break', label: '🚀 15-Min Early Friday Logout', rarity: 'Epic', icon: 'fa-rocket', color: '#10b981' },
+  { id: 'lunch_treat', label: '🍛 Sponsored Team Lunch Bite', rarity: 'Epic', icon: 'fa-utensils', color: '#059669' },
+  { id: 'coffee_week', label: '☕ Coffee Treat from TL (2 Days)', rarity: 'Epic', icon: 'fa-mug-hot', color: '#9333ea' },
+  { id: 'late_login_15', label: '⏰ 15-Min Late Login Pass', rarity: 'Epic', icon: 'fa-clock', color: '#7c3aed' },
+  { id: 'playlist_day', label: '🎶 DJ of the Floor (Full Hour)', rarity: 'Epic', icon: 'fa-radio', color: '#6d28d9' },
+  { id: 'biryani_treat', label: '🍚 Biryani / Special Bowl Treat', rarity: 'Epic', icon: 'fa-bowl-food', color: '#c026d3' },
+  { id: 'pizza_party_mini', label: '🍕 Mini Personal Pizza Treat', rarity: 'Epic', icon: 'fa-pizza-slice', color: '#ea580c' },
+  { id: 'no_warmups', label: '😎 Skip Tomorrow’s Roll-Call Pitch', rarity: 'Epic', icon: 'fa-shield-halved', color: '#0ea5e9' },
+  { id: 'mvp_badge', label: '🏅 MVP Ribbon on Desk Today', rarity: 'Epic', icon: 'fa-medal', color: '#8b5cf6' },
+  { id: 'desert_box', label: '🧁 Premium Dessert Box', rarity: 'Epic', icon: 'fa-gift', color: '#ec4899' },
+  { id: 'extra_20', label: '🌴 +20 Min Bonus Lunch Break', rarity: 'Epic', icon: 'fa-umbrella-beach', color: '#14b8a6' },
+  { id: 'movie_pick', label: '🍿 Pick Friday Chill Movie Clip', rarity: 'Epic', icon: 'fa-film', color: '#6366f1' },
+  { id: 'team_toast', label: '🥂 Sparkling Juice Floor Toast', rarity: 'Epic', icon: 'fa-champagne-glasses', color: '#f59e0b' },
+  { id: 'coach_seat', label: '👑 Sit in TL Chair for 15 Min', rarity: 'Epic', icon: 'fa-crown', color: '#a855f7' },
+  { id: 'photo_frame', label: '🖼️ Wall of Fame Mini Print', rarity: 'Epic', icon: 'fa-image', color: '#059669' },
+  { id: 'snack_hamper', label: '🎁 Surprise Mini Snack Hamper', rarity: 'Epic', icon: 'fa-basket-shopping', color: '#db2777' },
+  { id: 'power_hour_boss', label: '⚔️ Name Today’s Power Hour Battle', rarity: 'Epic', icon: 'fa-swords', color: '#dc2626' },
+  { id: 'sound_pick', label: '🔊 Choose Next Victory Bell Sound', rarity: 'Epic', icon: 'fa-volume-high', color: '#2563eb' },
+  { id: 'cert_print', label: '📜 Signed “Top Closer” Certificate', rarity: 'Epic', icon: 'fa-certificate', color: '#7c3aed' },
+  { id: 'cafe_voucher', label: '🧋 Premium Café Drink Treat', rarity: 'Epic', icon: 'fa-mug-saucer', color: '#b45309' },
+  { id: 'buddy_coffee', label: '☕ Coffee for You + 1 Friend', rarity: 'Epic', icon: 'fa-users', color: '#0891b2' },
+  { id: 'spin_again', label: '🎰 Bonus Re-Spin Token!', rarity: 'Epic', icon: 'fa-rotate', color: '#10b981' },
+  { id: 'standing_applause', label: '🎺 Trumpet Walk-Up Entrance', rarity: 'Epic', icon: 'fa-trophy', color: '#d97706' },
+  { id: 'wrap_up_vip', label: '✨ VIP End-of-Day Shoutout', rarity: 'Epic', icon: 'fa-wand-magic-sparkles', color: '#9333ea' },
+  { id: 'double_sticker', label: '🌟 Double Hall-of-Fame Star', rarity: 'Epic', icon: 'fa-star', color: '#eab308' },
+
+  // ── LEGENDARY (20) ──
   { id: 'hall_of_fame', label: '⭐ Featured Star on 108" TV', rarity: 'Legendary', icon: 'fa-star', color: '#f59e0b' },
-  { id: 'music_choice', label: '🎧 Floor Music Playlist Choice', rarity: 'Rare', icon: 'fa-headphones', color: '#3b82f6' },
-  { id: 'chocolate', label: '🍫 Gourmet Chocolate / Snack', rarity: 'Common', icon: 'fa-cookie-bite', color: '#ec4899' },
+  { id: 'applause', label: '👏 Floor-Wide Standing Ovation', rarity: 'Legendary', icon: 'fa-hands-clapping', color: '#eab308' },
+  { id: 'early_30', label: '🏁 30-Min Early Logout Pass', rarity: 'Legendary', icon: 'fa-flag-checkered', color: '#f59e0b' },
+  { id: 'late_30', label: '😴 30-Min Late Login Pass', rarity: 'Legendary', icon: 'fa-bed', color: '#d97706' },
+  { id: 'tl_lunch_full', label: '🍽️ Team Leader Buys Your Lunch', rarity: 'Legendary', icon: 'fa-utensils', color: '#ea580c' },
+  { id: 'golden_avatar', label: '👑 Crowned “Sales Royalty” Today', rarity: 'Legendary', icon: 'fa-crown', color: '#f59e0b' },
+  { id: 'golden_bell', label: '🔔 Honorary Bell Master (Full Day)', rarity: 'Legendary', icon: 'fa-bell', color: '#eab308' },
+  { id: 'captain_day', label: '🛡️ Team Captain for Tomorrow', rarity: 'Legendary', icon: 'fa-shield', color: '#f59e0b' },
+  { id: 'premium_gift', label: '🎁 Surprise Mystery Desk Gift', rarity: 'Legendary', icon: 'fa-gifts', color: '#d97706' },
+  { id: 'pizza_for_duo', label: '🍕 Pizza Feast (You + 1 Friend)', rarity: 'Legendary', icon: 'fa-pizza-slice', color: '#ea580c' },
+  { id: 'vip_parking', label: '🚗 VIP Prime Parking Spot Pass', rarity: 'Legendary', icon: 'fa-car', color: '#ca8a04' },
+  { id: 'manager_praise', label: '🏆 Manager Personal Shoutout Email', rarity: 'Legendary', icon: 'fa-envelope-open-text', color: '#f59e0b' },
+  { id: 'dress_pick', label: '👕 Pick Friday Casual Theme', rarity: 'Legendary', icon: 'fa-shirt', color: '#d97706' },
+  { id: 'dj_full_day', label: '🎧 Floor Music Boss (All Day)', rarity: 'Legendary', icon: 'fa-headphones', color: '#b45309' },
+  { id: 'celebration_cake', label: '🎂 Mini Celebration Cake Cut', rarity: 'Legendary', icon: 'fa-cake-candles', color: '#f43f5e' },
+  { id: 'legend_poster', label: '🌟 Legend Banner Mention on TV', rarity: 'Legendary', icon: 'fa-award', color: '#eab308' },
+  { id: 'coffee_buddy_vip', label: '☕ Coffee Date with Floor Lead', rarity: 'Legendary', icon: 'fa-mug-hot', color: '#c2410c' },
+  { id: 'extra_break_45', label: '🏖️ +30 Min Bonus Chill Break', rarity: 'Legendary', icon: 'fa-sun', color: '#f59e0b' },
+  { id: 'trophy_desk', label: '🏆 Keep the Floor Trophy (24h)', rarity: 'Legendary', icon: 'fa-trophy', color: '#eab308' },
+  { id: 'encore_spin', label: '💫 Legendary Lucky Star Badge', rarity: 'Legendary', icon: 'fa-sparkles', color: '#f59e0b' },
+
+  // ── MYTHIC (10) ──
+  { id: 'mythic_jackpot', label: '💎 JACKPOT: Floor Legend Crown', rarity: 'Mythic', icon: 'fa-gem', color: '#e11d48' },
+  { id: 'mythic_halfday', label: '🔥 MYTHIC: 1-Hour Early Weekend!', rarity: 'Mythic', icon: 'fa-fire', color: '#dc2626' },
+  { id: 'mythic_feast', label: '🍗 MYTHIC: Team Victory Feast Pick', rarity: 'Mythic', icon: 'fa-crown', color: '#be123c' },
+  { id: 'mythic_exec', label: '🤝 MYTHIC: Executive Lunch Table', rarity: 'Mythic', icon: 'fa-star', color: '#e11d48' },
+  { id: 'mythic_vip_day', label: '👑 MYTHIC: Full-Day VIP Royal Pass', rarity: 'Mythic', icon: 'fa-crown', color: '#9f1239' },
+  { id: 'mythic_party', label: '🎉 MYTHIC: Unlock Floor Mini-Party', rarity: 'Mythic', icon: 'fa-champagne-glasses', color: '#e11d48' },
+  { id: 'mythic_anthem', label: '🎺 MYTHIC: Personal Floor Anthem', rarity: 'Mythic', icon: 'fa-music', color: '#be185d' },
+  { id: 'mythic_golden', label: '🏆 MYTHIC: Golden Hall-of-Fame Title', rarity: 'Mythic', icon: 'fa-trophy', color: '#dc2626' },
+  { id: 'mythic_box', label: '🎁 MYTHIC: Grand Mystery Swag Box', rarity: 'Mythic', icon: 'fa-box-open', color: '#be123c' },
+  { id: 'mythic_wish', label: '✨ MYTHIC: Make a Fun Team Wish!', rarity: 'Mythic', icon: 'fa-wand-magic-sparkles', color: '#e11d48' },
 ];
+
+const RARITY_WEIGHTS = {
+  Common: 40,
+  Rare: 30,
+  Epic: 18,
+  Legendary: 9,
+  Mythic: 3,
+};
+
+function pickWeightedWheelPerk() {
+  const totalWeight = Object.values(RARITY_WEIGHTS).reduce((a, b) => a + b, 0);
+  let r = Math.random() * totalWeight;
+  let chosenRarity = 'Common';
+  for (const [rarity, weight] of Object.entries(RARITY_WEIGHTS)) {
+    r -= weight;
+    if (r <= 0) {
+      chosenRarity = rarity;
+      break;
+    }
+  }
+  const pool = WHEEL_PERKS.filter((p) => p.rarity === chosenRarity);
+  const finalPool = pool.length ? pool : WHEEL_PERKS;
+  return finalPool[Math.floor(Math.random() * finalPool.length)];
+}
+
+router.get(['/counselor/wheel-info', '/events/counselor/wheel-info'], requireAuth(['telecaller', 'tl', 'admin']), (req, res) => {
+  const counts = WHEEL_PERKS.reduce((acc, p) => {
+    acc[p.rarity] = (acc[p.rarity] || 0) + 1;
+    return acc;
+  }, {});
+  res.json({
+    total_perks: WHEEL_PERKS.length,
+    counts,
+    weights: RARITY_WEIGHTS,
+    preview: WHEEL_PERKS.slice().sort(() => Math.random() - 0.5).slice(0, 12).map((p) => p.label),
+  });
+});
 
 router.post(['/counselor/spin-wheel', '/events/counselor/spin-wheel'], requireAuth(['telecaller', 'tl', 'admin']), (req, res) => {
   const tcId = req.user.id;
@@ -263,11 +446,18 @@ router.post(['/counselor/spin-wheel', '/events/counselor/spin-wheel'], requireAu
     WHERE e.telecaller_id = ? AND e.business_date = ? AND e.voided = 0 AND s.is_sale = 1
   `).get(tcId, today)?.n || 0;
 
-  if (salesToday < 1) {
+  const spinStatus = getWheelSpinStatus(tcId, today, salesToday);
+  if (spinStatus.spins_earned < 1) {
     return res.status(400).json({ error: 'Close at least 1 sale today to unlock the Wheel of Fortune!' });
   }
+  if (spinStatus.spins_remaining < 1) {
+    return res.status(400).json({ error: 'No spins left today! Close another sale to earn your next spin.' });
+  }
 
-  const selectedPerk = WHEEL_PERKS[Math.floor(Math.random() * WHEEL_PERKS.length)];
+  dailyWheelSpins.set(spinStatus.key, spinStatus.spins_used + 1);
+  const updatedSpinsLeft = Math.max(0, spinStatus.spins_remaining - 1);
+
+  const selectedPerk = pickWeightedWheelPerk();
 
   // Broadcast celebration to TV
   const io = req.app.get('io');
@@ -285,6 +475,10 @@ router.post(['/counselor/spin-wheel', '/events/counselor/spin-wheel'], requireAu
   res.json({
     ok: true,
     perk: selectedPerk,
+    total_perks: WHEEL_PERKS.length,
+    spins_remaining: updatedSpinsLeft,
+    spins_used: spinStatus.spins_used + 1,
+    spins_earned: spinStatus.spins_earned,
     message: `🎉 Congratulations! You unlocked: ${selectedPerk.label}`,
   });
 });
@@ -307,7 +501,12 @@ router.post('/events', requireAuth(['tl', 'admin', 'telecaller']), (req, res, ne
     const event = { ...getEventView(r.id), milestone: r.milestone };
     const io = req.app.get('io');
     if (io) {
-      io.emit('event:new', event);
+      const progRow = event?.program?.id
+        ? db.prepare('SELECT COALESCE(paused, 0) AS paused FROM programs WHERE id = ?').get(event.program.id)
+        : null;
+      if (!progRow?.paused) {
+        io.emit('event:new', event);
+      }
       io.emit('snapshot', getSnapshot());
       if (r.slabUnlocked) {
         const slabAlertSetting = db.prepare("SELECT value FROM settings WHERE key = 'tv_slab_alerts_enabled'").get()?.value;

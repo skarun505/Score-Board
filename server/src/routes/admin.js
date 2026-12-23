@@ -220,7 +220,7 @@ router.post('/programs', (req, res, next) => {
     res.status(201).json({ id: newProgId });
   } catch (e) { next(e); }
 });
-router.patch('/programs/:id', patchTable('programs', ['name', 'daily_target', 'active']));
+router.patch('/programs/:id', patchTable('programs', ['name', 'daily_target', 'active', 'paused']));
 
 router.get('/statuses', (req, res) => res.json(db.prepare('SELECT * FROM statuses ORDER BY sort_order').all()));
 router.post('/statuses', (req, res, next) => {

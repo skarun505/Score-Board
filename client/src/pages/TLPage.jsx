@@ -1172,6 +1172,31 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
     setSaving(false);
   }
 
+  async function handleTogglePauseProgram(p) {
+    if (saving || !p?.id) return;
+    const nextPaused = !p.paused;
+    const confirmMsg = nextPaused
+      ? `Pause "${p.name}" on the TV dashboard? Backend sales will continue normally, and you can resume it when it goes live.`
+      : `Resume "${p.name}" on the TV dashboard? It will immediately reappear in TV totals and rankings.`;
+    if (!window.confirm(confirmMsg)) return;
+    setSaving(true);
+    setErr('');
+    setSuccess('');
+    try {
+      const res = await api(`/api/tl/programs/${p.id}/pause`, {
+        method: 'PATCH',
+        token,
+        body: { paused: nextPaused },
+      });
+      setSuccess(res.message);
+      await loadBatches();
+      onDone();
+    } catch (ex) {
+      setErr(ex.message || 'Failed to update program pause status');
+    }
+    setSaving(false);
+  }
+
   async function handleDeleteProgram(p) {
     if (saving || !p?.id) return;
     if (!window.confirm(`Remove program "${p.name}" from your active team? Historical sales data will be preserved.`)) return;
@@ -1529,9 +1554,16 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
               const isEditing = editingProgId === p.id;
 
               return (
-                <div key={p.id} className="tl-batch-prog-card">
+                <div key={p.id} className="tl-batch-prog-card" style={p.paused ? { background: '#fffbeb', borderColor: '#fcd34d' } : undefined}>
                   <div className="tl-batch-prog-info">
-                    <div className="tl-batch-prog-title">{p.name}</div>
+                    <div className="tl-batch-prog-title" style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                      <span>{p.name}</span>
+                      {p.paused ? (
+                        <span className="pill amber" style={{ fontSize: '0.7rem', padding: '0.15rem 0.5rem' }}>
+                          <i className="fas fa-pause"></i> Paused on TV
+                        </span>
+                      ) : null}
+                    </div>
                     <div className="tl-batch-prog-meta">
                       <span className="pill blue">
                         <i className="fas fa-layer-group"></i> {activeB?.name || 'Batch 1'}
@@ -1616,6 +1648,18 @@ function BatchManagementModal({ token, programs, onDone, onClose }) {
                             <i className="fas fa-trash" />
                           </button>
                         )}
+                        <button
+                          type="button"
+                          className="btn-secondary small"
+                          style={p.paused
+                            ? { background: '#dcfce7', color: '#166534', border: '1px solid #86efac', fontWeight: 700 }
+                            : { background: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d', fontWeight: 700 }}
+                          disabled={saving}
+                          onClick={() => handleTogglePauseProgram(p)}
+                          title={p.paused ? `Resume ${p.name} on TV dashboard` : `Pause ${p.name} on TV dashboard`}
+                        >
+                          <i className={`fas ${p.paused ? 'fa-play' : 'fa-pause'}`} /> {p.paused ? 'Resume TV' : 'Pause TV'}
+                        </button>
                         <button
                           type="button"
                           className="btn-danger small"

@@ -48,6 +48,36 @@ describe('Real-time Socket.IO Layer Tests', () => {
     });
   });
 
+  test('Reject unauthenticated TV socket & dashboard when ALLOW_PUBLIC_TV is not true', async () => {
+    const prev = process.env.ALLOW_PUBLIC_TV;
+    delete process.env.ALLOW_PUBLIC_TV;
+    try {
+      const res = await request(app).get('/api/dashboard');
+      assert.equal(res.status, 401);
+
+      await new Promise((resolve, reject) => {
+        const socket = Client(serverUrl, {
+          transports: ['websocket'],
+          reconnection: false,
+        });
+
+        socket.on('connect', () => {
+          socket.close();
+          reject(new Error('Should not have connected without auth'));
+        });
+
+        socket.on('connect_error', (err) => {
+          assert.match(err.message, /unauthorized/i);
+          socket.close();
+          resolve();
+        });
+      });
+    } finally {
+      if (prev === undefined) delete process.env.ALLOW_PUBLIC_TV;
+      else process.env.ALLOW_PUBLIC_TV = prev;
+    }
+  });
+
   test('Connect successfully with valid TV key, receive snapshot and event:new', async () => {
     const validKey = process.env.TV_KEY;
     assert.ok(validKey, 'TV_KEY should be set');

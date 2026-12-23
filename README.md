@@ -68,6 +68,7 @@ npm start
 | **Counselor Workstation** | `/counselor` | 1-tap call logger for Counselors (Interested, Follow-up, Callback, etc.). Logins: `TC001`–`TC016` / PIN: `111111`. |
 | **TL Kiosk** | `/tl` | Team Leader management & team monitoring. Logins: `TL001`–`TL004` / PIN: `111111`. |
 | **Admin Portal** | `/admin` | Programs, users, targets, audit logs & CSV export. Login: `ADMIN` / PIN: `123456`. |
+| **Finance & Incentives Portal** | `/finance` | Incentive slabs, payouts & batch finance tracking. Admin / Finance access only. |
 
 ### Programs & Team Leaders Roster
 

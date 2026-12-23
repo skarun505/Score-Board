@@ -5,7 +5,7 @@ Always read DEVELOPMENT_GUIDE.md before working; it is the source of truth for s
 
 Rules:
 - Stack: Node 20+, Express, Socket.IO, better-sqlite3 (SQLite, WAL), React 18 + Vite. Do not add other frameworks or a different database without asking.
-- Counts only on screen; never display money values anywhere.
+- TV wallboard displays counts only (never display money values on `/tv`); monetary values are restricted to the `/finance` and `/admin` portals.
 - TLs enter data manually. Every change must be audit-logged (who, what, when).
 - All timestamps stored as UTC ISO strings; business_date computed in Asia/Kolkata using DAY_START_HOUR.
 - Never hardcode secrets. Use .env and keep .env.example updated.

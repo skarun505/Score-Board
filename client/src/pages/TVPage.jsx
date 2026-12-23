@@ -44,12 +44,13 @@ function usePage(items, size, ms) {
   return { slice: items.slice(p * size, p * size + size), page: p, pages };
 }
 
-function CelebrationModal({ batch, milestone, onClose }) {
+function CelebrationModal({ batch, milestone, tlArena, onClose }) {
   const one = batch.length === 1 ? batch[0] : null;
+  const team = one ? (tlArena || []).find((t) => t.tl_id === one.tl?.id) : null;
   return (
     <div className="tv-celebrate-overlay" onClick={onClose} title="Click anywhere to dismiss">
       <div className="celebrate-backdrop-glow" />
-      <div className="celebrate-card" onClick={(e) => e.stopPropagation()}>
+      <div className="celebrate-card war-celebrate-card" onClick={(e) => e.stopPropagation()}>
         {milestone && (
           <div className="celebrate-milestone-pill">
             <i className="fas fa-trophy"></i> {milestone.label}
@@ -61,7 +62,7 @@ function CelebrationModal({ batch, milestone, onClose }) {
               <Avatar p={one.telecaller} big />
             </div>
             <div className="celebrate-kicker">
-              <i className="fas fa-sparkles"></i> NEW SALE CLOSED! <i className="fas fa-sparkles"></i>
+              <i className="fas fa-bolt"></i> SALE CLOSED! <i className="fas fa-bolt"></i>
             </div>
             <div className="celebrate-name">{one.telecaller.name}</div>
             <div className="celebrate-details">
@@ -71,6 +72,12 @@ function CelebrationModal({ batch, milestone, onClose }) {
               <span className="celebrate-divider">•</span>
               <span className="celebrate-tl"><i className="fas fa-user-tie"></i> TL: {one.tl.name}</span>
             </div>
+            {team && (
+              <div className="war-team-jump-pill" style={{ borderColor: team.color }}>
+                <span>Team {team.tl_name}</span>
+                <strong>→ {team.batch_sales} / {team.batch_target} ({team.target_pct}%)</strong>
+              </div>
+            )}
           </>
         ) : (
           <>
@@ -108,10 +115,12 @@ export default function TVPage() {
   const [celebration, setCelebration] = useState(null);
   const [wheelCelebration, setWheelCelebration] = useState(null);
   const [slabCelebration, setSlabCelebration] = useState(null);
+  const [overtakeBanner, setOvertakeBanner] = useState(null);
+  const prevLeaderIdRef = useRef(null);
+  const overtakeTimerRef = useRef(null);
   const [soundReady, setSoundReady] = useState(isUnlocked());
   const buildVersionRef = useRef(null);
   const [tvSlideMode, setTvSlideMode] = useState('champion'); // 'champion' | 'arena'
-  const [view, setView] = useState('today');
   const [shift, setShift] = useState({ x: 0, y: 0 });
   const [connError, setConnError] = useState(null);
   const [progChampIndex, setProgChampIndex] = useState(0);
@@ -318,7 +327,36 @@ export default function TVPage() {
     return () => clearInterval(t);
   }, []);
 
-  const programsPage = usePage(snap?.programs || [], 7, 15000);
+  // Detect when a new TL overtakes #1 in the TL Arena (client-side only, zero backend storage)
+  useEffect(() => {
+    const leader = snap?.tl_arena?.[0];
+    if (!leader) return;
+    if (prevLeaderIdRef.current !== null && prevLeaderIdRef.current !== leader.tl_id) {
+      setOvertakeBanner({
+        tl_name: leader.tl_name || leader.team_name,
+        color: leader.color || '#f59e0b',
+        pct: leader.target_pct,
+        sales: leader.batch_sales,
+        target: leader.batch_target,
+      });
+      if (overtakeTimerRef.current) clearTimeout(overtakeTimerRef.current);
+      overtakeTimerRef.current = setTimeout(() => setOvertakeBanner(null), 4500);
+    }
+    prevLeaderIdRef.current = leader.tl_id;
+  }, [snap?.tl_arena]);
+
+  useEffect(() => () => {
+    if (overtakeTimerRef.current) clearTimeout(overtakeTimerRef.current);
+  }, []);
+
+  // Fair battle sorting: rank programs by % of batch goal, tie-broken by sales count
+  const sortedPrograms = [...(snap?.programs || [])].sort((a, b) => {
+    const pctA = (a.daily_target || 0) > 0 ? (a.sales || 0) / a.daily_target : 0;
+    const pctB = (b.daily_target || 0) > 0 ? (b.sales || 0) / b.daily_target : 0;
+    if (pctB !== pctA) return pctB - pctA;
+    return (b.sales || 0) - (a.sales || 0);
+  });
+  const programsPage = usePage(sortedPrograms, 7, 15000);
 
   if (!snap) {
     return (
@@ -355,31 +393,30 @@ export default function TVPage() {
   const target = snap.totals.batch_target || snap.totals.target || 1;
   const sales = snap.totals.batch_sales ?? snap.totals.sales ?? 0;
   const pct = target > 0 ? Math.min(100, Math.round((sales / target) * 100)) : 0;
-  const leaders = snap.top_today || [];
 
   const programChampions = snap.program_champions || [];
   const currentProgChamp = programChampions.length > 0
     ? programChampions[progChampIndex % programChampions.length]
     : null;
 
-  // Aggregate totals across all programs
-  const totalFollowups = (snap.programs || []).reduce((acc, p) => acc + (p.by_status?.follow_up || 0), 0);
-  const totalInterested = (snap.programs || []).reduce((acc, p) => acc + (p.by_status?.interested || 0), 0);
-  const totalL1 = (snap.programs || []).reduce((acc, p) => acc + (p.by_status?.l1_selected || 0), 0);
-  const totalL2 = (snap.programs || []).reduce((acc, p) => acc + (p.by_status?.l2_selected || 0), 0);
-
-  const topPerformer = leaders.length > 0 ? leaders[0] : null;
   const tlArena = snap.tl_arena || [];
   const onFireUsers = snap.on_fire || [];
-  const onFireMap = new Map(onFireUsers.map((u) => [u.id, u]));
+  const topClosers = (snap.top_today || []).slice(0, 3);
 
   return (
     <div
-      className="tv-root"
+      className="tv-root tv-war-mode"
       onDoubleClick={toggleFullscreen}
       style={{ transform: `translate(${shift.x}px, ${shift.y}px)` }}
       title="Double-click anywhere to toggle 108&quot; TV Fullscreen"
     >
+      {/* Overtake Flash Banner */}
+      {overtakeBanner && (
+        <div className="tv-overtake-banner" style={{ borderColor: overtakeBanner.color }}>
+          <i className="fas fa-crown" style={{ color: '#f59e0b' }}></i>
+          <span>NEW #1! <b>{overtakeBanner.tl_name}</b> JUST TOOK THE LEAD ({overtakeBanner.sales}/{overtakeBanner.target} · {overtakeBanner.pct}%)</span>
+        </div>
+      )}
       {/* Stale Connection Warning Banner */}
       {stale && (
         <div className="tv-stale-banner">
@@ -387,8 +424,8 @@ export default function TVPage() {
         </div>
       )}
 
-      {/* Live Admin Broadcast Marquee Ticker */}
-      {snap?.broadcast?.message && (
+      {/* Single Top Ticker: Announcement takes priority over On-Fire Streak */}
+      {snap?.broadcast?.message ? (
         <div className={`tv-broadcast-ticker ${snap.broadcast.style || 'info'}`}>
           <div className="ticker-badge">
             <span className="ticker-pulse-dot" />
@@ -398,26 +435,42 @@ export default function TVPage() {
             <div className="ticker-text">{snap.broadcast.message}</div>
           </div>
         </div>
-      )}
+      ) : onFireUsers.length > 0 ? (
+        <div className="tv-onfire-ticker">
+          <div className="tv-onfire-badge">
+            <i className="fas fa-fire fa-beat" style={{ color: '#f59e0b' }}></i>
+            <span>ON FIRE</span>
+          </div>
+          <div className="tv-onfire-track">
+            {onFireUsers.map((u) => (
+              <div key={u.id} className={`tv-onfire-chip ${u.level === 'inferno' ? 'is-inferno' : ''}`}>
+                <Avatar p={u} size="1.8em" />
+                <span className="onfire-name">{u.name}</span>
+                <span className="onfire-sales">🔥 {u.recent_sales} in 60m</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {/* Top Header */}
       <header className="tv-header">
         <div className="tv-header-left">
           <div className="tv-live-pill">
             <span className="tv-pulse-dot" />
-            <i className="fas fa-broadcast-tower"></i> LIVE SALES BROADCAST
+            <span>LIVE</span>
           </div>
-          <div className="tv-headline">FLOOR PERFORMANCE WALLBOARD</div>
+          <div className="tv-headline">BATTLE SCOREBOARD</div>
         </div>
 
-        {/* Center Mega Sales Metric (Batch-Wise Target) */}
+        {/* Center Hero Score */}
         <div className="tv-header-center">
           <div className="tv-sales-score-row">
             <div className="tv-sales-big-group">
-              <span className="tv-sales-giant-num">{sales}</span>
+              <span key={sales} className="tv-sales-giant-num tv-num-pop">{sales}</span>
               <div className="tv-sales-labels">
-                <span className="tv-sales-main-lbl">BATCH SALES</span>
-                <span className="tv-sales-target-lbl">OF {target} BATCH TARGET</span>
+                <span className="tv-sales-main-lbl">/ {target}</span>
+                <span className="tv-sales-target-lbl">FLOOR GOAL</span>
               </div>
             </div>
 
@@ -426,10 +479,13 @@ export default function TVPage() {
                 <div className="tv-progress-glow" style={{ width: `${pct}%` }} />
               </div>
               <div className="tv-progress-meta">
-                <span className="tv-pct-badge">{pct}% ACHIEVED</span>
-                <span className="tv-rem-badge">
-                  {target > sales ? `${target - sales} to batch goal` : (
-                    <span><i className="fas fa-check-circle"></i> BATCH TARGET REACHED!</span>
+                <span className="tv-pct-badge">{pct}%</span>
+                <span className="tv-milestone-pill">
+                  Next milestone: <b>{Math.ceil((sales + 1) / 10) * 10}</b> ({Math.ceil((sales + 1) / 10) * 10 - sales} away)
+                </span>
+                <span className={`tv-rem-badge ${target <= sales ? 'is-crushed' : ''}`}>
+                  {target > sales ? `${target - sales} left` : (
+                    <span><i className="fas fa-trophy"></i> TARGET CRUSHED</span>
                   )}
                 </span>
               </div>
@@ -437,26 +493,18 @@ export default function TVPage() {
           </div>
         </div>
 
-        {/* Header Right: Clock, Month Total & Sound Control */}
+        {/* Header Right: Clock, Month Total & Compact Controls */}
         <div className="tv-header-right">
           <div className="tv-clock-time">
-            {new Date(now).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+            {new Date(now).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
           </div>
           <div className="tv-clock-date">
-            {new Date(now).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })} · IST
+            {new Date(now).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6em', marginTop: '0.25em' }}>
-            <button
-              className={`tv-fullscreen-btn ${isFullscreen ? 'active' : ''}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleFullscreen();
-              }}
-              title={isFullscreen ? 'Exit Fullscreen' : 'Enter 108" TV Fullscreen Mode'}
-            >
-              <i className={`fas ${isFullscreen ? 'fa-compress' : 'fa-expand'}`}></i>
-              <span>{isFullscreen ? 'EXIT FULLSCREEN' : '108" FULLSCREEN'}</span>
-            </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45em', marginTop: '0.2em' }}>
+            <div className="tv-month-chip">
+              <i className="fas fa-calendar-check"></i> Month: <b>{snap.totals.month_sales}</b>
+            </div>
             <button
               className={`tv-sound-badge-btn ${soundReady ? 'active' : 'unlocked-prompt'}`}
               onClick={(e) => {
@@ -465,38 +513,28 @@ export default function TVPage() {
                 setSoundReady(true);
                 play('bell', settingsRef.current);
               }}
-              title="Click to test & enable Audio Celebrations"
+              title={soundReady ? 'Audio On (click to test bell)' : 'Enable Audio Celebrations'}
+              aria-label={soundReady ? 'Audio On' : 'Enable Audio'}
+              style={{ padding: '0.32em 0.55em', opacity: soundReady ? 0.65 : 1 }}
             >
               <i className={`fas ${soundReady ? 'fa-volume-up' : 'fa-volume-mute'}`}></i>
-              <span>{soundReady ? 'AUDIO ON' : 'ENABLE SOUND'}</span>
+              {!soundReady && <span>SOUND</span>}
             </button>
-            <div className="tv-month-chip">
-              <i className="fas fa-calendar-check"></i> Month Total: <b>{snap.totals.month_sales} Sales</b>
-            </div>
+            <button
+              className={`tv-fullscreen-btn ${isFullscreen ? 'active' : ''}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleFullscreen();
+              }}
+              title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+              style={{ padding: '0.32em 0.55em', opacity: isFullscreen ? 0.45 : 0.75 }}
+            >
+              <i className={`fas ${isFullscreen ? 'fa-compress' : 'fa-expand'}`}></i>
+            </button>
           </div>
         </div>
       </header>
-
-      {/* 🔥 On Fire Heat Streaks Floor Ticker */}
-      {onFireUsers.length > 0 && (
-        <div className="tv-onfire-ticker">
-          <div className="tv-onfire-badge">
-            <i className="fas fa-fire fa-beat" style={{ color: '#f59e0b' }}></i>
-            <span>ON FIRE STREAK</span>
-          </div>
-          <div className="tv-onfire-track">
-            {onFireUsers.map((u) => (
-              <div key={u.id} className={`tv-onfire-chip ${u.level === 'inferno' ? 'is-inferno' : ''}`}>
-                <Avatar p={u} size="1.9em" />
-                <span className="onfire-name">{u.name}</span>
-                <span className="onfire-prog">({getCleanProgramName(u.program)})</span>
-                <span className="onfire-sales">🔥 {u.recent_sales} sales in last 60m!</span>
-                <span className="onfire-label">{u.label}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Main 3-Column Display */}
       <main className="tv-main-grid">
@@ -512,6 +550,19 @@ export default function TVPage() {
             )}
           </div>
 
+          {/* Always-visible Top 3 Hot Corner when cycling pages 2+ */}
+          {programsPage.page > 0 && sortedPrograms.length >= 3 && (
+            <div className="tv-hot-corner-pin">
+              {sortedPrograms.slice(0, 3).map((tp, idx) => (
+                <div key={tp.id} className={`tv-hot-corner-chip rank-${idx + 1}`}>
+                  <span>{idx === 0 ? '👑' : idx === 1 ? '🥈' : '🥉'}</span>
+                  <span className="hot-corner-name">{tp.name}</span>
+                  <b>{tp.sales || 0}/{tp.daily_target || 0}</b>
+                </div>
+              ))}
+            </div>
+          )}
+
           <div className="tv-program-list">
             {programsPage.slice.map((p, i) => {
               const rank = programsPage.page * 7 + i + 1;
@@ -519,11 +570,13 @@ export default function TVPage() {
               const pSales = p.sales || 0;
               const pPct = pTarget > 0 ? Math.min(100, Math.round((pSales / pTarget) * 100)) : 0;
               const isLead = rank === 1;
+              const isTrailing = pTarget > 0 && pPct < 25;
+              const remaining = Math.max(0, pTarget - pSales);
 
               return (
-                <div key={p.id} className={`tv-program-card ${isLead ? 'rank-one' : ''}`}>
+                <div key={p.id} className={`tv-program-card ${isLead ? 'rank-one' : ''} ${rank === 2 ? 'rank-two' : ''} ${isTrailing && !isLead ? 'is-trailing' : ''}`}>
                   <div className="tv-prog-rank">
-                    {rank === 1 ? <i className="fas fa-medal medal-gold" title="1st Place"></i> :
+                    {rank === 1 ? <i className="fas fa-crown medal-gold" title="1st Place"></i> :
                      rank === 2 ? <i className="fas fa-medal medal-silver" title="2nd Place"></i> :
                      rank === 3 ? <i className="fas fa-medal medal-bronze" title="3rd Place"></i> :
                      `#${rank}`}
@@ -531,22 +584,28 @@ export default function TVPage() {
                   <div className="tv-prog-info">
                     <div className="tv-prog-name-row">
                       <span className="tv-prog-name" title={p.name}>{p.name}</span>
-                      <span className="tv-tl-badge"><i className="fas fa-layer-group"></i> {p.batch_name || 'Batch'} · Target: {pTarget}</span>
-                      {p.streak > 1 && <span className="tv-streak-badge"><i className="fas fa-fire"></i> {p.streak}d streak</span>}
-                    </div>
-                    <div className="tv-prog-bar-track">
-                      <div className="tv-prog-bar-fill" style={{ width: `${pPct}%` }} />
-                    </div>
-                    <div className="tv-prog-sub-meta">
-                      <span>Batch: <b>{pSales}</b> / {pTarget} ({pPct}%)</span>
-                      <span className={`tv-trend-tag ${p.trend}`}>
-                        {p.trend === 'up' ? <span><i className="fas fa-arrow-up"></i> Trending Up</span> :
-                         p.trend === 'down' ? <span><i className="fas fa-arrow-down"></i> Down vs yday</span> :
-                         <span><i className="fas fa-minus"></i> Steady</span>}
+                      {p.streak > 1 && <span className="tv-streak-badge"><i className="fas fa-fire"></i> {p.streak}d</span>}
+                      <span className={`tv-gap-chip ${isLead || pPct >= 100 ? 'is-leading' : ''}`}>
+                        {pPct >= 100
+                          ? 'TARGET HIT'
+                          : isLead
+                            ? `#1 · ${remaining} left`
+                            : `${remaining} left`}
                       </span>
                     </div>
+                    <div className="tv-prog-bar-track">
+                      <div className={`tv-prog-bar-fill ${pPct >= 100 ? 'is-done' : isLead ? 'is-gold' : isTrailing ? 'is-low' : ''}`} style={{ width: `${pPct}%` }} />
+                    </div>
+                    <div className="tv-prog-sub-meta">
+                      <span><i className="fas fa-layer-group"></i> {p.batch_name || 'No Batch'}</span>
+                      {p.tl_name && <span>· <i className="fas fa-user-tie"></i> TL {p.tl_name}</span>}
+                      <span>· {pPct}%</span>
+                    </div>
                   </div>
-                  <div className="tv-prog-sales-num">{pSales}</div>
+                  <div className="tv-prog-sales-num" style={{ display: 'flex', alignItems: 'baseline', gap: '0.18em' }}>
+                    <span>{pSales}</span>
+                    <span className="tv-prog-target-sub">/ {pTarget}</span>
+                  </div>
                 </div>
               );
             })}
@@ -566,36 +625,75 @@ export default function TVPage() {
             <span className="tv-feed-badge"><i className="fas fa-circle-notch fa-spin"></i> LIVE ACTIVITY</span>
           </div>
 
-          <div className="tv-feed-list">
+          <div className="tv-feed-list" style={{ justifyContent: 'flex-start', gap: '0.65em' }}>
             {snap.feed.length === 0 ? (
               <div className="tv-empty-card">
                 <i className="fas fa-headset tv-pulse-icon"></i>
-                <p>Waiting for calls to be recorded on floor…</p>
-                <span className="muted">Updates appear here automatically</span>
+                <p>Waiting for the first battle point…</p>
+                <span className="muted">Live updates appear here instantly</span>
               </div>
             ) : (
-              snap.feed.slice(0, 7).map((f) => {
-                const isHot = onFireUsers.some((u) => u.name === f.telecaller);
+              snap.feed.slice(0, snap.feed.length <= 4 ? 4 : 6).map((f) => {
                 return (
-                  <div key={f.id} className={`tv-feed-card ${f.is_sale ? 'is-sale-card' : ''} ${isHot ? 'is-on-fire' : ''}`}>
+                  <div key={f.id} className={`tv-feed-card ${f.is_sale ? 'is-sale-card' : ''}`} style={{ flex: '0 0 auto', padding: '0.75em 0.9em' }}>
                     <div className="tv-feed-avatar-wrap">
-                      <Avatar p={{ name: f.telecaller, photo_url: f.photo_url }} size="3em" />
+                      <Avatar p={{ name: f.telecaller, photo_url: f.photo_url }} size="2.8em" />
                       {f.is_sale && <span className="tv-feed-star"><i className="fas fa-star"></i></span>}
-                      {isHot && <span className="tv-feed-fire-tag" title="On Fire!"><i className="fas fa-fire"></i></span>}
                     </div>
                     <div className="tv-feed-details">
                       <div className="tv-feed-tc-row">
                         <span className="tv-feed-caller">{f.telecaller}</span>
                         <span className="tv-feed-prog-pill" title={f.program}>{getCleanProgramName(f.program)}</span>
                       </div>
-                      <div className="tv-feed-sub"><i className="fas fa-user-tie"></i> TL {f.tl}</div>
+                      <div className="tv-feed-sub">TL {f.tl}</div>
                     </div>
                     <div className={`tv-feed-tag ${f.is_sale ? 'sale-tag' : ''}`}>
-                      {f.is_sale ? <span><i className="fas fa-bell"></i> SALE CLOSED</span> : f.label}
+                      {f.is_sale ? 'SALE CLOSED' : f.label}
                     </div>
                   </div>
                 );
               })
+            )}
+
+            {/* Fill dead space with competitive momentum cards */}
+            {topClosers.length > 0 && snap.feed.length < 5 && (
+              <div className="tv-war-podium-box">
+                <div className="war-podium-hdr">
+                  <i className="fas fa-trophy" style={{ color: '#f59e0b' }}></i>
+                  <span>FLOOR TOP CLOSERS</span>
+                </div>
+                <div className="war-podium-list">
+                  {topClosers.map((c, idx) => (
+                    <div key={c.id} className={`war-podium-row rank-${idx + 1}`}>
+                      <span className="war-podium-rank">{idx === 0 ? '👑' : idx === 1 ? '🥈' : '🥉'}</span>
+                      <Avatar p={c} size="2.3em" />
+                      <div className="war-podium-info">
+                        <div className="war-podium-name">{c.name}</div>
+                        <div className="war-podium-prog">{getCleanProgramName(c.program)}</div>
+                      </div>
+                      <div className="war-podium-sales">{c.sales}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {onFireUsers.length > 0 && snap.feed.length < 5 && (
+              <div className="tv-war-hot-box">
+                <div className="war-podium-hdr">
+                  <i className="fas fa-fire fa-beat" style={{ color: '#f97316' }}></i>
+                  <span>ON FIRE RIGHT NOW</span>
+                </div>
+                <div className="war-hot-chips">
+                  {onFireUsers.slice(0, 4).map((u) => (
+                    <div key={u.id} className="war-hot-chip">
+                      <Avatar p={u} size="1.7em" />
+                      <span>{u.name}</span>
+                      <b>{u.recent_sales} in 60m</b>
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
           </div>
         </section>
@@ -610,131 +708,151 @@ export default function TVPage() {
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.45em' }}>
               <button
-                className="tv-mode-toggle-btn"
+                className="tv-cycle-btn"
                 onClick={() => setTvSlideMode((m) => (m === 'champion' ? 'arena' : 'champion'))}
-                title="Toggle between Program Lead and Team Leader Arena"
+                title="Switch between Defending Champion and TL Arena"
               >
-                {tvSlideMode === 'arena' ? '👑 Show Champions' : '⚔️ Show Arena'}
+                <span className="tv-cycle-label">{tvSlideMode === 'arena' ? '2/2' : '1/2'}</span>
+                <span className="tv-cycle-track">
+                  <span key={`${tvSlideMode}-${progChampIndex}`} className="tv-cycle-fill" />
+                </span>
               </button>
-              <span className="tv-rot-badge" title="Auto-rotates every 25 seconds">
-                <i className="fas fa-rotate fa-spin-pulse"></i> 25s
-              </span>
             </div>
           </div>
 
           {tvSlideMode === 'arena' ? (
-            /* ⚔️ THE FLOOR WAR: 4-WAY TL ARENA & 🏎️ 2D FLOOR DRAG RACE */
+            /* Clean Team Race View */
             <div className="tv-arena-wrapper">
-              {/* 🏎️ 2D Floor Drag Race Strip */}
-              <div className="tv-drag-strip-card">
+              <div className="tv-drag-strip-card" style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
                 <div className="drag-strip-header">
                   <div className="drag-strip-title">
                     <i className="fas fa-flag-checkered text-warning"></i>
-                    <span>2D FLOOR DRAG RACE (PROGRAM-NORMALIZED SCORE)</span>
+                    <span>TEAM RACE (% OF BATCH GOAL)</span>
                   </div>
-                  <span className="drag-finish-badge">🏁 100% FINISH</span>
+                  <span className="drag-finish-badge">🏁 100%</span>
                 </div>
-                <div className="drag-strip-lanes">
+                <div className="drag-strip-lanes" style={{ gap: '0.85em', flex: 1, justifyContent: 'center' }}>
                   {tlArena.map((team) => {
-                    const carLeft = Math.min(88, Math.max(3, team.target_pct));
+                    const carLeft = Math.min(86, Math.max(4, team.target_pct));
                     const isFirst = team.rank === 1;
+                    const rankIcon = team.rank === 1 ? '👑' : team.rank === 2 ? '🥈' : team.rank === 3 ? '🥉' : `#${team.rank}`;
+                    const teamLeft = Math.max(0, (team.batch_target || 0) - (team.batch_sales || 0));
+                    const statusBadge = teamLeft === 0
+                      ? { text: 'FINISHED 🏆', cls: 'gimmick-done' }
+                      : isFirst
+                        ? { text: 'ON POLE', cls: 'gimmick-pole' }
+                        : team.target_pct >= 50
+                          ? { text: 'TURBO 🔥', cls: 'gimmick-turbo' }
+                          : team.batch_sales > 0
+                            ? { text: 'CHASING ⚡', cls: 'gimmick-chase' }
+                            : { text: 'PIT LANE 💤', cls: 'gimmick-pit' };
+                    const isBoosting = celebration?.batch?.some((e) => e.tl?.id === team.tl_id);
+
                     return (
-                      <div key={team.tl_id} className="drag-lane-row">
-                        <div className="drag-lane-meta" style={{ borderLeftColor: team.color }}>
-                          <span className="drag-lane-team">{team.team_name.replace('Team ', '')}</span>
-                          <span className="drag-lane-pct" style={{ color: team.color }}>{team.target_pct}%</span>
+                      <div key={team.tl_id} className={`drag-lane-row ${isFirst ? 'is-leader-lane' : ''}`} style={{ padding: '0.55em 0', gap: '0.75em', alignItems: 'center' }}>
+                        <div className="drag-lane-meta" style={{ borderLeftColor: team.color, width: 'auto', minWidth: '11em', maxWidth: '13em' }}>
+                          <span className="drag-lane-team" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.92em' }} title={team.tl_name || team.team_name}>
+                            {rankIcon} {team.tl_name || team.team_name.replace('Team ', '')}
+                          </span>
+                          <span className="drag-lane-pct" style={{ color: team.color, fontSize: '0.8em' }}>
+                            {team.batch_sales} / {team.batch_target} · {team.target_pct}%
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35em', flexWrap: 'wrap', marginTop: '0.15em' }}>
+                            <span className={`drag-gap-tag ${isFirst ? 'is-crowned' : ''}`}>
+                              {teamLeft === 0 ? 'TARGET HIT' : `${teamLeft} left`}
+                            </span>
+                            <span className={`drag-gimmick-pill ${statusBadge.cls}`}>{statusBadge.text}</span>
+                          </div>
                         </div>
-                        <div className="drag-lane-asphalt">
+                        <div className={`drag-lane-asphalt gimmick-road ${isBoosting ? 'is-boosting' : ''}`}>
+                          <span className="road-marker" style={{ left: '25%' }}>25%</span>
+                          <span className="road-marker" style={{ left: '50%' }}>50%</span>
+                          <span className="road-marker" style={{ left: '75%' }}>75%</span>
+                          <div className="road-center-dashes" />
                           <div className="drag-lane-finish-line">🏁</div>
                           <div
-                            className={`drag-car-sprite ${isFirst ? 'leader-car' : ''}`}
+                            className={`drag-car-sprite gimmick-car ${isFirst ? 'leader-car' : ''} ${isBoosting ? 'nitro-boost' : ''}`}
                             style={{
                               left: `${carLeft}%`,
                               borderColor: team.color,
                             }}
                             title={`${team.team_name}: ${team.batch_sales}/${team.batch_target} (${team.target_pct}%)`}
                           >
-                            {isFirst && <span className="drag-car-crown">👑</span>}
+                            {isFirst && <span className="drag-car-crown gimmick-crown">👑</span>}
                             <span className="drag-car-icon">🏎️</span>
-                            <span className="drag-car-exhaust" style={{ background: `linear-gradient(to left, ${team.color}, transparent)` }} />
+                            <span className="drag-car-exhaust gimmick-exhaust" style={{ background: `linear-gradient(to left, ${team.color}, transparent)` }} />
                           </div>
                         </div>
                       </div>
                     );
                   })}
                 </div>
-              </div>
 
-              {/* ⚔️ 4-Way Team Leader Arena Standings Cards */}
-              <div className="tv-arena-cards-grid">
-                {tlArena.map((team) => (
-                  <div key={team.tl_id} className={`tv-arena-stat-card rank-${team.rank}`} style={{ borderTopColor: team.color }}>
-                    <div className="arena-card-hdr">
-                      <div className="arena-rank-col">
-                        <span className="arena-trophy-badge">{team.trophy}</span>
-                        <div className="arena-team-title" style={{ color: team.color }}>{team.team_name}</div>
+                {/* Head-to-Head Showdowns: #1 vs #2 and #3 vs #4 */}
+                {tlArena.length >= 2 && (() => {
+                  const renderShowdown = (a, b, title, iconA, iconB, hypeText) => {
+                    const totalPct = Math.max(1, (a.target_pct || 0) + (b.target_pct || 0));
+                    const aShare = (a.target_pct || 0) === 0 && (b.target_pct || 0) === 0
+                      ? 50
+                      : Math.min(92, Math.max(8, Math.round(((a.target_pct || 0) / totalPct) * 100)));
+                    return (
+                      <div key={`${a.tl_id}-${b.tl_id}`} className="drag-h2h-card">
+                        <div className="drag-h2h-hdr">
+                          <span><i className="fas fa-bolt" style={{ color: '#f59e0b' }}></i> {title}</span>
+                          <span className="drag-h2h-hype">{hypeText}</span>
+                        </div>
+                        <div className="drag-h2h-names">
+                          <span style={{ color: a.color || '#f59e0b' }}>{iconA} {a.tl_name || a.team_name} <b>{a.target_pct}%</b></span>
+                          <span className="drag-h2h-vs">VS</span>
+                          <span style={{ color: b.color || '#0284c7' }}><b>{b.target_pct}%</b> {b.tl_name || b.team_name} {iconB}</span>
+                        </div>
+                        <div className="drag-h2h-bar">
+                          <div className="drag-h2h-left" style={{ width: `${aShare}%`, background: a.color || '#f59e0b' }} />
+                          <div className="drag-h2h-right" style={{ width: `${100 - aShare}%`, background: b.color || '#0284c7' }} />
+                        </div>
                       </div>
-                      <div className="arena-pct-circle" style={{ borderColor: team.color, color: team.color }}>
-                        {team.target_pct}%
-                      </div>
+                    );
+                  };
+
+                  const first = tlArena[0];
+                  const second = tlArena[1];
+                  const topGap = Math.max(0, (first.target_pct || 0) - (second.target_pct || 0));
+                  const topHype = topGap <= 5
+                    ? '🔥 NECK & NECK!'
+                    : first.target_pct >= 75
+                      ? '🏁 FINAL SPRINT!'
+                      : '⚡ WHO HITS 50% FIRST?';
+
+                  const third = tlArena[2];
+                  const fourth = tlArena[3];
+                  const lowGap = third && fourth ? Math.max(0, (third.target_pct || 0) - (fourth.target_pct || 0)) : 0;
+                  const lowHype = third && fourth
+                    ? (lowGap <= 5 ? '🔥 NECK & NECK!' : third.target_pct < 10 ? '🚀 FIRST TO 10%!' : '⚔️ BATTLE FOR #3!')
+                    : '';
+
+                  return (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55em', marginTop: '0.4em' }}>
+                      {renderShowdown(first, second, 'HEAD-TO-HEAD SHOWDOWN', '👑', '🥈', topHype)}
+                      {third && fourth && renderShowdown(third, fourth, 'PODIUM BATTLE (#3 VS #4)', '🥉', '#4', lowHype)}
                     </div>
-                    <div className="arena-mini-progress">
-                      <div className="arena-mini-fill" style={{ width: `${Math.min(100, team.target_pct)}%`, background: team.color }} />
-                    </div>
-                    <div className="arena-metrics-row">
-                      <div className="arena-m-item">
-                        <span className="m-lbl">Batch Sales</span>
-                        <span className="m-val"><b>{team.batch_sales}</b> / {team.batch_target}</span>
-                      </div>
-                      <div className="arena-m-item">
-                        <span className="m-lbl">Avg / Caller</span>
-                        <span className="m-val"><b>{team.avg_per_counselor}</b></span>
-                      </div>
-                      <div className="arena-m-item">
-                        <span className="m-lbl">Counselors</span>
-                        <span className="m-val">{team.counselor_count} active</span>
-                      </div>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })()}
               </div>
             </div>
           ) : (
-            /* 👑 PROGRAM CHAMPIONS & LEAD SPOTLIGHT */
+            /* Defending Champion & Chasing the Crown */
             <>
-              {/* Program Batch Target & Progress Strip */}
-              {currentProgChamp && (
-                <div className="tv-prog-champ-batch-strip">
-                  <div className="strip-left">
-                    <i className="fas fa-layer-group text-primary"></i>
-                    <span className="strip-batch-name">{currentProgChamp.batch_name || 'Active Batch'}</span>
-                  </div>
-                  <div className="strip-right">
-                    <span className="strip-target">
-                      Batch: <b>{currentProgChamp.batch_sales || 0}</b> / {currentProgChamp.batch_target || 0} Sales
-                    </span>
-                    <span className="strip-pct">
-                      ({Math.round(((currentProgChamp.batch_sales || 0) / (currentProgChamp.batch_target || 1)) * 100)}%)
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Spotlight on #1 Lead of This Program */}
               {currentProgChamp?.top_performer ? (
                 <div className="tv-top-spotlight">
                   <div className="spotlight-crown">
-                    <i className="fas fa-trophy"></i> #1 PROGRAM LEAD · {getCleanProgramName(currentProgChamp.program_name)}
+                    <i className="fas fa-crown"></i> DEFENDING CHAMPION · {getCleanProgramName(currentProgChamp.program_name)}{currentProgChamp.batch_name ? ` · ${currentProgChamp.batch_name}` : ''}
                   </div>
                   <div className="spotlight-body">
                     <Avatar p={currentProgChamp.top_performer} size="4.4em" />
                     <div className="spotlight-info">
                       <div className="spotlight-name">{currentProgChamp.top_performer.name}</div>
-                      <div className="spotlight-prog" title={currentProgChamp.top_performer.program}>
-                        <i className="fas fa-building"></i> {getCleanProgramName(currentProgChamp.top_performer.program)}
-                      </div>
                       <div className="spotlight-conversion">
-                        <i className="fas fa-bullseye"></i> {currentProgChamp.top_performer.conversion}% Conversion Rate
+                        <i className="fas fa-bullseye"></i> {currentProgChamp.top_performer.conversion}% conv
                       </div>
                     </div>
                     <div className="spotlight-sales">
@@ -746,32 +864,37 @@ export default function TVPage() {
               ) : (
                 <div className="tv-empty-card" style={{ padding: '1.2em 0.8em', marginBottom: '0.45em' }}>
                   <i className="fas fa-medal" style={{ fontSize: '1.8em', color: '#f59e0b', marginBottom: '0.25em' }}></i>
-                  <p style={{ fontWeight: 800, margin: 0 }}>Be the first to score in {currentProgChamp?.program_name || 'this program'}!</p>
-                  <span className="muted" style={{ fontSize: '0.85em' }}>Batch: {currentProgChamp?.batch_name} (Target: {currentProgChamp?.batch_target || 0}) · First sale wins the crown!</span>
+                  <p style={{ fontWeight: 800, margin: 0 }}>Crown is open in {currentProgChamp?.program_name || 'this program'}!</p>
                 </div>
               )}
 
-              {/* Program Counselor Leaderboard */}
+              {/* Chasing the Crown List */}
               <div className="tv-champions-list">
+                {currentProgChamp?.leaders?.length > 1 && (
+                  <div className="war-chasing-hdr"><i className="fas fa-crosshairs"></i> CHASING THE CROWN</div>
+                )}
                 {!currentProgChamp?.leaders || currentProgChamp.leaders.length <= 1 ? (
                   <div className="tv-empty-card">
-                    <p>Waiting for more sales in {currentProgChamp?.program_name || 'program'}…</p>
-                    <span className="muted">Next sale enters the leaderboard</span>
+                    <p>First challenger wins the battle!</p>
                   </div>
                 ) : (
-                  currentProgChamp.leaders.slice(1, 7).map((l, idx) => (
-                    <div key={l.id} className="tv-leader-row">
-                      <div className="tv-leader-rank">#{idx + 2}</div>
-                      <Avatar p={l} size="2.4em" />
-                      <div className="tv-leader-info">
-                        <div className="tv-leader-name">{l.name}</div>
-                        <div className="tv-leader-prog">
-                          {l.conversion}% conv · {currentProgChamp.batch_name}
+                  currentProgChamp.leaders.slice(1, 6).map((l, idx) => {
+                    const champSales = currentProgChamp.top_performer?.sales || 0;
+                    const gap = Math.max(0, champSales - l.sales);
+                    return (
+                      <div key={l.id} className="tv-leader-row">
+                        <div className="tv-leader-rank">#{idx + 2}</div>
+                        <Avatar p={l} size="2.4em" />
+                        <div className="tv-leader-info">
+                          <div className="tv-leader-name">{l.name}</div>
+                          <div className="tv-leader-prog">
+                            {gap === 0 ? 'TIED #1' : `−${gap} to tie`} · {l.conversion}% conv
+                          </div>
                         </div>
+                        <div className="tv-leader-sales">{l.sales}</div>
                       </div>
-                      <div className="tv-leader-sales">{l.sales}</div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </>
@@ -780,7 +903,7 @@ export default function TVPage() {
       </main>
 
       {/* Full-Screen Mind-Blowing Celebration Modal */}
-      {celebration && <CelebrationModal {...celebration} onClose={() => setCelebration(null)} />}
+      {celebration && <CelebrationModal {...celebration} tlArena={tlArena} onClose={() => setCelebration(null)} />}
 
       {/* 🔥 Privacy-Safe Incentive Slab Tier Unlocked Banner */}
       {slabCelebration && (
@@ -811,29 +934,47 @@ export default function TVPage() {
         </div>
       )}
 
-      {/* 🎰 Wheel of Fortune Live TV Celebration Pop-up */}
-      {wheelCelebration && (
-        <div className="tv-wheel-celebrate-overlay" onClick={() => setWheelCelebration(null)}>
-          <div className="celebrate-backdrop-glow" />
-          <div className="tv-wheel-popup-card" onClick={(e) => e.stopPropagation()}>
-            <div className="wheel-popup-badge">
-              <i className="fas fa-dharmachakra fa-spin text-warning"></i> WHEEL OF FORTUNE UNLOCKED!
-            </div>
-            <div className="wheel-popup-avatar-ring">
-              <Avatar p={{ name: wheelCelebration.counselor_name, photo_url: wheelCelebration.photo_url }} big />
-            </div>
-            <div className="wheel-popup-winner-name">{wheelCelebration.counselor_name}</div>
-            <div className="wheel-popup-subkicker">SPUN THE WHEEL AND UNLOCKED:</div>
-            <div className="wheel-popup-perk-box" style={{ borderColor: wheelCelebration.color || '#f59e0b' }}>
-              <i className={`fas ${wheelCelebration.icon || 'fa-gift'}`} style={{ color: wheelCelebration.color || '#f59e0b' }}></i>
-              <span>{wheelCelebration.perk}</span>
-            </div>
-            <div className="wheel-popup-rarity-pill">
-              ⭐ {wheelCelebration.rarity} Reward · Floor Celebration! 🎉
+      {/* 🎰 Rarity-Themed Wheel of Fortune Live TV Celebration Pop-up */}
+      {wheelCelebration && (() => {
+        const rarityMap = {
+          Common:    { bg: 'linear-gradient(135deg, #f1f5f9, #e2e8f0)', border: '#64748b', badge: '#334155', glow: 'rgba(100,116,139,0.35)' },
+          Rare:      { bg: 'linear-gradient(135deg, #e0f2fe, #bae6fd)', border: '#0284c7', badge: '#0369a1', glow: 'rgba(2,132,199,0.45)' },
+          Epic:      { bg: 'linear-gradient(135deg, #f3e8ff, #e9d5ff)', border: '#9333ea', badge: '#6b21a8', glow: 'rgba(147,51,234,0.5)' },
+          Legendary: { bg: 'linear-gradient(135deg, #fef3c7, #fde68a)', border: '#f59e0b', badge: '#92400e', glow: 'rgba(245,158,11,0.6)' },
+          Mythic:    { bg: 'linear-gradient(135deg, #ffe4e6, #fecdd3 50%, #fef08a)', border: '#e11d48', badge: '#9f1239', glow: 'rgba(225,29,72,0.65)' },
+        };
+        const rTheme = rarityMap[wheelCelebration.rarity] || rarityMap.Legendary;
+        return (
+          <div className="tv-wheel-celebrate-overlay" onClick={() => setWheelCelebration(null)}>
+            <div className="celebrate-backdrop-glow" />
+            <div
+              className="tv-wheel-popup-card"
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                background: rTheme.bg,
+                border: `3px solid ${rTheme.border}`,
+                boxShadow: `0 20px 60px ${rTheme.glow}`,
+              }}
+            >
+              <div className="wheel-popup-badge" style={{ color: rTheme.badge }}>
+                <i className="fas fa-dharmachakra fa-spin"></i> {wheelCelebration.rarity === 'Mythic' ? '💎 MYTHIC JACKPOT UNLOCKED! 💎' : 'WHEEL OF FORTUNE UNLOCKED!'}
+              </div>
+              <div className="wheel-popup-avatar-ring" style={{ borderColor: rTheme.border }}>
+                <Avatar p={{ name: wheelCelebration.counselor_name, photo_url: wheelCelebration.photo_url }} big />
+              </div>
+              <div className="wheel-popup-winner-name">{wheelCelebration.counselor_name}</div>
+              <div className="wheel-popup-subkicker">SPUN THE WHEEL AND UNLOCKED:</div>
+              <div className="wheel-popup-perk-box" style={{ borderColor: rTheme.border }}>
+                <i className={`fas ${wheelCelebration.icon || 'fa-gift'}`} style={{ color: rTheme.border }}></i>
+                <span>{wheelCelebration.perk}</span>
+              </div>
+              <div className="wheel-popup-rarity-pill" style={{ background: rTheme.badge, color: '#fff' }}>
+                ⭐ {wheelCelebration.rarity} Reward · Floor Celebration! 🎉
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

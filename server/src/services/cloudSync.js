@@ -95,6 +95,7 @@ export class CloudSyncService {
           active INTEGER NOT NULL DEFAULT 1
         );
         ALTER TABLE programs ADD COLUMN IF NOT EXISTS tl_id INTEGER;
+        ALTER TABLE programs ADD COLUMN IF NOT EXISTS paused INTEGER NOT NULL DEFAULT 0;
 
         CREATE TABLE IF NOT EXISTS users (
           id INTEGER PRIMARY KEY,
@@ -402,14 +403,15 @@ export class CloudSyncService {
       }
     } else if (table === 'programs') {
       await client.query(`
-        INSERT INTO programs (id, name, daily_target, tl_id, active)
-        VALUES ($1, $2, $3, $4, $5)
+        INSERT INTO programs (id, name, daily_target, tl_id, active, paused)
+        VALUES ($1, $2, $3, $4, $5, $6)
         ON CONFLICT (id) DO UPDATE SET
           name = EXCLUDED.name,
           daily_target = EXCLUDED.daily_target,
           tl_id = COALESCE(EXCLUDED.tl_id, programs.tl_id),
-          active = EXCLUDED.active
-      `, [data.id, data.name, data.daily_target || 0, data.tl_id ?? null, data.active ?? 1]);
+          active = EXCLUDED.active,
+          paused = EXCLUDED.paused
+      `, [data.id, data.name, data.daily_target || 0, data.tl_id ?? null, data.active ?? 1, data.paused ?? 0]);
     } else if (table === 'uploaded_assets') {
       if (op === 'DELETE') {
         await client.query('DELETE FROM uploaded_assets WHERE filename = $1', [data.filename]);
@@ -526,9 +528,9 @@ export class CloudSyncService {
       const progs = db.prepare('SELECT * FROM programs').all();
       for (const p of progs) {
         await client.query(`
-          INSERT INTO programs (id, name, daily_target, tl_id, active) VALUES ($1,$2,$3,$4,$5)
-          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, daily_target = EXCLUDED.daily_target, tl_id = COALESCE(EXCLUDED.tl_id, programs.tl_id), active = EXCLUDED.active
-        `, [p.id, p.name, p.daily_target, p.tl_id ?? null, p.active]);
+          INSERT INTO programs (id, name, daily_target, tl_id, active, paused) VALUES ($1,$2,$3,$4,$5,$6)
+          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, daily_target = EXCLUDED.daily_target, tl_id = COALESCE(EXCLUDED.tl_id, programs.tl_id), active = EXCLUDED.active, paused = EXCLUDED.paused
+        `, [p.id, p.name, p.daily_target, p.tl_id ?? null, p.active, p.paused ?? 0]);
       }
 
       // 2. Statuses
@@ -662,8 +664,8 @@ export class CloudSyncService {
 
       db.transaction(() => {
         // Programs
-        const insProg = db.prepare('INSERT OR REPLACE INTO programs (id, name, daily_target, tl_id, active) VALUES (?,?,?,?,?)');
-        for (const p of progs) insProg.run(p.id, p.name, p.daily_target, p.tl_id ?? null, p.active);
+        const insProg = db.prepare('INSERT OR REPLACE INTO programs (id, name, daily_target, tl_id, active, paused) VALUES (?,?,?,?,?,?)');
+        for (const p of progs) insProg.run(p.id, p.name, p.daily_target, p.tl_id ?? null, p.active, p.paused ?? 0);
 
         // Statuses
         const insSt = db.prepare('INSERT OR REPLACE INTO statuses (id, code, label, is_sale, sound, color, sort_order, show_in_feed, active) VALUES (?,?,?,?,?,?,?,?,?)');

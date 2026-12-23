@@ -17,6 +17,7 @@ function rankTelecallers(fromDate, toDate, limit = 10) {
     JOIN programs p ON p.id = e.program_id
     JOIN statuses s ON s.id = e.status_id
     WHERE e.business_date BETWEEN ? AND ? AND e.voided = 0
+      AND p.active = 1 AND COALESCE(p.paused, 0) = 0
     GROUP BY u.id
     HAVING sales > 0
     ORDER BY sales DESC, updates ASC
@@ -182,11 +183,12 @@ export function calculateTlArena(today, customDb = db) {
       FROM users u
       LEFT JOIN programs p ON p.id = u.program_id
       WHERE u.tl_id = ? AND u.role = 'telecaller' AND u.active = 1
+        AND (u.program_id IS NULL OR (p.active = 1 AND COALESCE(p.paused, 0) = 0))
     `).all(tl.id);
 
     let ownedProgIds = [];
     try {
-      ownedProgIds = customDb.prepare('SELECT id FROM programs WHERE active = 1 AND tl_id = ?').all(tl.id).map((r) => r.id);
+      ownedProgIds = customDb.prepare('SELECT id FROM programs WHERE active = 1 AND COALESCE(paused, 0) = 0 AND tl_id = ?').all(tl.id).map((r) => r.id);
     } catch {}
     const progIds = [...new Set([...counselors.map((c) => c.program_id).filter(Boolean), ...ownedProgIds])];
 
@@ -365,6 +367,7 @@ export function calculateHotNow(now = new Date(), customDb = db) {
     JOIN programs p ON p.id = e.program_id
     JOIN statuses s ON s.id = e.status_id
     WHERE e.voided = 0 AND s.is_sale = 1 AND e.created_at >= ?
+      AND p.active = 1 AND COALESCE(p.paused, 0) = 0
     GROUP BY u.id
     HAVING recent_sales >= 2
     ORDER BY recent_sales DESC
@@ -436,10 +439,10 @@ export function getSnapshot() {
   ).all();
 
   const programs = db.prepare(`
-    SELECT p.id, p.name, p.daily_target,
+    SELECT p.id, p.name, p.daily_target, COALESCE(p.paused, 0) AS paused,
       (SELECT group_concat(name, ', ') FROM users
         WHERE role = 'tl' AND program_id = p.id AND active = 1) AS tl_name
-    FROM programs p WHERE p.active = 1`).all();
+    FROM programs p WHERE p.active = 1 AND COALESCE(p.paused, 0) = 0`).all();
 
   const counts = db.prepare(`
     SELECT e.program_id, s.code, s.is_sale, COUNT(*) AS n
@@ -544,12 +547,18 @@ export function getSnapshot() {
   });
 
   const monthSales = db.prepare(`
-    SELECT COUNT(*) AS n FROM events e JOIN statuses s ON s.id = e.status_id
-    WHERE e.business_date BETWEEN ? AND ? AND e.voided = 0 AND s.is_sale = 1`).get(monthFrom, today).n;
+    SELECT COUNT(*) AS n FROM events e
+    JOIN statuses s ON s.id = e.status_id
+    JOIN programs p ON p.id = e.program_id
+    WHERE e.business_date BETWEEN ? AND ? AND e.voided = 0 AND s.is_sale = 1
+      AND p.active = 1 AND COALESCE(p.paused, 0) = 0`).get(monthFrom, today).n;
 
   const weekSales = db.prepare(`
-    SELECT COUNT(*) AS n FROM events e JOIN statuses s ON s.id = e.status_id
-    WHERE e.business_date BETWEEN ? AND ? AND e.voided = 0 AND s.is_sale = 1`).get(weekFrom, today).n;
+    SELECT COUNT(*) AS n FROM events e
+    JOIN statuses s ON s.id = e.status_id
+    JOIN programs p ON p.id = e.program_id
+    WHERE e.business_date BETWEEN ? AND ? AND e.voided = 0 AND s.is_sale = 1
+      AND p.active = 1 AND COALESCE(p.paused, 0) = 0`).get(weekFrom, today).n;
 
   const totalBatchTarget = programRows.reduce((a, p) => a + (p.batch_target || 0), 0);
   const totalBatchSales = programRows.reduce((a, p) => a + (p.batch_sales || 0), 0);
@@ -564,6 +573,7 @@ export function getSnapshot() {
     JOIN programs p ON p.id = e.program_id
     JOIN statuses s ON s.id = e.status_id
     WHERE e.voided = 0 AND e.business_date = ? AND s.show_in_feed = 1
+      AND p.active = 1 AND COALESCE(p.paused, 0) = 0
     ORDER BY e.id DESC LIMIT 20`).all(today);
 
   const topToday = rankTelecallers(today, today, 10);

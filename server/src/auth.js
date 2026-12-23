@@ -34,7 +34,9 @@ export function requireAuth(roles = []) {
   };
 }
 
-/** Allows either the secret TV key (?key=...), a valid login token, or open dashboard view if key not specified. */
+const allowPublicTv = () => process.env.ALLOW_PUBLIC_TV === 'true';
+
+/** Allows either the secret TV key (?key=...), a valid login token, or keyless viewing only when ALLOW_PUBLIC_TV=true. */
 export function tvOrAuth(req, res, next) {
   const key = req.query.key;
   if (key && process.env.TV_KEY && key === process.env.TV_KEY) return next();
@@ -45,6 +47,6 @@ export function tvOrAuth(req, res, next) {
       return next();
     } catch { /* fall through */ }
   }
-  if (!key && !token) return next();
+  if (!key && !token && allowPublicTv()) return next();
   return res.status(401).json({ error: 'Unauthorized TV key or session expired' });
 }

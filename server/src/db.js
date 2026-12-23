@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS programs (
   name TEXT NOT NULL UNIQUE,
   daily_target INTEGER NOT NULL DEFAULT 0,
   tl_id INTEGER REFERENCES users(id),
-  active INTEGER NOT NULL DEFAULT 1
+  active INTEGER NOT NULL DEFAULT 1,
+  paused INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -210,6 +211,7 @@ try {
 } catch {}
 
 try { db.exec('ALTER TABLE programs ADD COLUMN tl_id INTEGER REFERENCES users(id)'); } catch {}
+try { db.exec('ALTER TABLE programs ADD COLUMN paused INTEGER NOT NULL DEFAULT 0'); } catch {}
 try { db.exec('ALTER TABLE users ADD COLUMN birthday TEXT'); } catch {}
 try { db.exec('ALTER TABLE users ADD COLUMN hire_date TEXT'); } catch {}
 try { db.exec('ALTER TABLE events ADD COLUMN batch_id INTEGER REFERENCES batches(id)'); } catch {}

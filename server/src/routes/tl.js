@@ -70,7 +70,7 @@ router.get('/programs', (req, res) => {
     if (progIds.length === 0) return res.json([]);
     const placeholders = progIds.map(() => '?').join(',');
     const rows = db.prepare(`
-      SELECT p.id, p.name, p.daily_target,
+      SELECT p.id, p.name, p.daily_target, COALESCE(p.paused, 0) AS paused,
              b.id AS batch_id, b.name AS batch_name, b.target AS batch_target, b.active AS batch_active
       FROM programs p
       LEFT JOIN batches b ON b.id = (
@@ -83,7 +83,7 @@ router.get('/programs', (req, res) => {
   }
 
   const rows = db.prepare(`
-    SELECT p.id, p.name, p.daily_target,
+    SELECT p.id, p.name, p.daily_target, COALESCE(p.paused, 0) AS paused,
            b.id AS batch_id, b.name AS batch_name, b.target AS batch_target, b.active AS batch_active
     FROM programs p
     LEFT JOIN batches b ON b.id = (
@@ -161,6 +161,46 @@ router.post('/programs', (req, res) => {
     batch_name: bName,
     target: batchTarget,
     message: `Program "${progName}" (${bName}, Target: ${batchTarget}) created successfully!`,
+  });
+});
+
+/**
+ * PATCH /api/tl/programs/:id/pause
+ * Pause or resume a program on the TV dashboard (backend sales continue normally)
+ */
+router.patch('/programs/:id/pause', (req, res) => {
+  const progId = Number(req.params.id);
+  const prog = db.prepare('SELECT * FROM programs WHERE id = ?').get(progId);
+  if (!prog) return res.status(404).json({ error: 'Program not found.' });
+
+  if (!assertTlOwnsProgram(req, progId)) {
+    return res.status(403).json({ error: 'You can only pause/resume programs belonging to your own team.' });
+  }
+
+  const nextPaused = req.body?.paused === undefined
+    ? (prog.paused ? 0 : 1)
+    : (req.body.paused ? 1 : 0);
+
+  db.prepare('UPDATE programs SET paused = ? WHERE id = ?').run(nextPaused, progId);
+
+  try {
+    const updatedProg = db.prepare('SELECT * FROM programs WHERE id = ?').get(progId);
+    if (updatedProg) cloudSync.queueMutation('programs', 'UPSERT', updatedProg);
+  } catch {}
+
+  audit(req.user.id, nextPaused ? 'program.pause' : 'program.resume', 'program', progId, {
+    name: prog.name,
+    paused: nextPaused,
+  });
+  refresh(req);
+
+  res.json({
+    ok: true,
+    id: progId,
+    paused: nextPaused,
+    message: nextPaused
+      ? `"${prog.name}" paused on TV dashboard (backend sales still active).`
+      : `"${prog.name}" resumed and live on TV dashboard!`,
   });
 });
 

@@ -5906,3 +5906,729 @@ button {
   color: #10b981;
 }
 
+
+
+/* =====================================================================
+   HEALTHY FLOOR WAR — HIGH-CONTRAST LIGHT TV SCOREBOARD THEME (.tv-war-mode)
+   Scoped strictly to /tv so other portals remain untouched.
+   ===================================================================== */
+.tv-root.tv-war-mode {
+  background: linear-gradient(180deg, #eef2ff 0%, #f8fafc 45%, #f1f5f9 100%);
+  color: #0f172a;
+}
+
+.tv-root.tv-war-mode .tv-header {
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+}
+
+.tv-root.tv-war-mode .tv-headline {
+  color: #0f172a;
+  letter-spacing: 0.06em;
+}
+
+.tv-root.tv-war-mode .tv-sales-giant-num {
+  color: #059669;
+  text-shadow: none;
+}
+
+.tv-root.tv-war-mode .tv-sales-main-lbl,
+.tv-root.tv-war-mode .tv-sales-target-lbl,
+.tv-root.tv-war-mode .tv-clock-date {
+  color: #475569;
+}
+
+.tv-root.tv-war-mode .tv-clock-time {
+  color: #0f172a;
+}
+
+.tv-root.tv-war-mode .tv-progress-track {
+  background: #e2e8f0;
+  border: 1px solid #cbd5e1;
+}
+
+.tv-root.tv-war-mode .tv-progress-glow {
+  background: linear-gradient(90deg, #059669, #0284c7, #f59e0b);
+  box-shadow: 0 0 12px rgba(2, 132, 199, 0.35);
+}
+
+.tv-root.tv-war-mode .tv-pct-badge {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #7dd3fc;
+}
+
+.tv-root.tv-war-mode .tv-rem-badge {
+  color: #b45309;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.tv-root.tv-war-mode .tv-rem-badge.is-crushed {
+  color: #059669;
+}
+
+.tv-root.tv-war-mode .tv-month-chip,
+.tv-root.tv-war-mode .tv-sound-badge-btn,
+.tv-root.tv-war-mode .tv-fullscreen-btn {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #1e293b;
+}
+
+.tv-root.tv-war-mode .tv-column {
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.06);
+}
+
+.tv-root.tv-war-mode .tv-col-header {
+  border-bottom-color: #e2e8f0;
+}
+
+.tv-root.tv-war-mode .tv-col-header h2 {
+  color: #0f172a;
+  letter-spacing: 0.05em;
+}
+
+/* Program Battle Cards */
+.tv-root.tv-war-mode .tv-program-card {
+  background: #f8fafc;
+  border: 1.5px solid #e2e8f0;
+  color: #0f172a;
+}
+
+.tv-root.tv-war-mode .tv-program-card.rank-one {
+  background: linear-gradient(135deg, #fef3c7, #fffbeb 65%);
+  border: 2px solid #f59e0b;
+  box-shadow: 0 4px 16px rgba(245, 158, 11, 0.22);
+}
+
+.tv-root.tv-war-mode .tv-program-card.rank-two {
+  border-left: 4px solid #0284c7;
+}
+
+.tv-root.tv-war-mode .tv-program-card.is-trailing {
+  border-left: 4px solid #ef4444;
+}
+
+.tv-root.tv-war-mode .tv-prog-name {
+  color: #0f172a;
+}
+
+.tv-root.tv-war-mode .tv-prog-bar-track {
+  background: #e2e8f0;
+}
+
+.tv-root.tv-war-mode .tv-prog-bar-fill {
+  background: linear-gradient(90deg, #0284c7, #10b981);
+}
+
+.tv-root.tv-war-mode .tv-prog-bar-fill.is-gold {
+  background: linear-gradient(90deg, #d97706, #f59e0b);
+}
+
+.tv-root.tv-war-mode .tv-prog-bar-fill.is-done {
+  background: linear-gradient(90deg, #059669, #10b981);
+}
+
+.tv-root.tv-war-mode .tv-prog-bar-fill.is-low {
+  background: linear-gradient(90deg, #dc2626, #f97316);
+}
+
+.tv-root.tv-war-mode .tv-prog-sub-meta {
+  font-size: 0.72em;
+  color: #475569;
+  display: flex;
+  gap: 0.45em;
+  flex-wrap: wrap;
+}
+
+.tv-root.tv-war-mode .tv-prog-sales-num {
+  color: #059669;
+}
+
+.tv-root.tv-war-mode .tv-prog-target-sub {
+  font-size: 0.45em;
+  color: #64748b;
+  font-weight: 700;
+}
+
+.tv-gap-chip {
+  font-size: 0.62em;
+  font-weight: 800;
+  padding: 0.16em 0.5em;
+  border-radius: 99px;
+  background: #fee2e2;
+  color: #b91c1c;
+  border: 1px solid #fca5a5;
+  white-space: nowrap;
+}
+
+.tv-gap-chip.is-leading {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #f59e0b;
+}
+
+/* Center Feed & Podium */
+.tv-root.tv-war-mode .tv-feed-card {
+  background: #f8fafc;
+  border: 1.5px solid #e2e8f0;
+  color: #0f172a;
+}
+
+.tv-root.tv-war-mode .tv-feed-card.is-sale-card {
+  background: linear-gradient(90deg, #d1fae5, #ecfdf5 65%);
+  border: 1.5px solid #10b981;
+  border-left: 5px solid #059669;
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.16);
+}
+
+.tv-root.tv-war-mode .tv-feed-caller {
+  color: #0f172a;
+}
+
+.tv-root.tv-war-mode .tv-feed-sub {
+  color: #475569;
+}
+
+.tv-root.tv-war-mode .tv-feed-prog-pill {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.tv-root.tv-war-mode .tv-empty-card {
+  background: #f8fafc;
+  border: 1.5px dashed #cbd5e1;
+  color: #475569;
+}
+
+.tv-war-podium-box,
+.tv-war-hot-box {
+  background: #f8fafc;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 0.75em;
+  padding: 0.75em 0.85em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55em;
+}
+
+.war-podium-hdr {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  font-size: 0.74em;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #334155;
+}
+
+.war-podium-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45em;
+}
+
+.war-podium-row {
+  display: flex;
+  align-items: center;
+  gap: 0.65em;
+  padding: 0.45em 0.65em;
+  border-radius: 0.6em;
+  background: #ffffff;
+  border: 1.5px solid #e2e8f0;
+}
+
+.war-podium-row.rank-1 {
+  border-color: #f59e0b;
+  background: linear-gradient(90deg, #fef3c7, #ffffff 70%);
+}
+
+.war-podium-rank {
+  font-size: 1.05em;
+  width: 1.5em;
+  text-align: center;
+}
+
+.war-podium-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.war-podium-name {
+  font-weight: 800;
+  font-size: 0.9em;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.war-podium-prog {
+  font-size: 0.72em;
+  color: #64748b;
+}
+
+.war-podium-sales {
+  font-size: 1.3em;
+  font-weight: 900;
+  color: #059669;
+}
+
+.war-hot-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45em;
+}
+
+.war-hot-chip {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.25em 0.6em 0.25em 0.3em;
+  border-radius: 99px;
+  background: #ffedd5;
+  border: 1px solid #fb923c;
+  color: #9a3412;
+  font-size: 0.75em;
+}
+
+/* Right Column: Spotlight & Drag Race */
+.tv-root.tv-war-mode .tv-top-spotlight {
+  background: linear-gradient(135deg, #fef3c7, #fffbeb 70%);
+  border: 2px solid #f59e0b;
+  color: #0f172a;
+}
+
+.tv-root.tv-war-mode .spotlight-name {
+  color: #0f172a;
+}
+
+.tv-root.tv-war-mode .spotlight-conversion {
+  color: #475569;
+}
+
+.tv-root.tv-war-mode .spotlight-num {
+  color: #b45309;
+}
+
+.war-chasing-hdr {
+  font-size: 0.72em;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #475569;
+  padding: 0.1em 0.2em 0.25em;
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+}
+
+.tv-root.tv-war-mode .tv-leader-row {
+  background: #f8fafc;
+  border: 1.5px solid #e2e8f0;
+  color: #0f172a;
+}
+
+.tv-root.tv-war-mode .tv-leader-name {
+  color: #0f172a;
+}
+
+.tv-root.tv-war-mode .tv-leader-prog {
+  color: #64748b;
+}
+
+.tv-root.tv-war-mode .tv-leader-sales {
+  color: #0284c7;
+}
+
+.tv-root.tv-war-mode .tv-drag-strip-card {
+  background: #f8fafc;
+  border: 1.5px solid #cbd5e1;
+}
+
+.tv-root.tv-war-mode .drag-strip-title {
+  color: #0f172a;
+}
+
+.tv-root.tv-war-mode .drag-lane-team {
+  color: #0f172a;
+}
+
+.tv-root.tv-war-mode .drag-lane-asphalt {
+  background: #1e293b;
+}
+
+.tv-root.tv-war-mode .drag-lane-row.is-leader-lane .drag-lane-asphalt {
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.35);
+  border-color: #f59e0b;
+}
+
+.drag-gap-tag {
+  font-size: 0.65em;
+  font-weight: 800;
+  color: #64748b;
+  letter-spacing: 0.02em;
+}
+
+.drag-gap-tag.is-crowned {
+  color: #b45309;
+}
+
+.tv-root.tv-war-mode .tv-mode-toggle-btn {
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #1e293b;
+}
+
+/* Overtake Flash Banner & Sale Team Jump */
+.tv-overtake-banner {
+  position: fixed;
+  top: 1.2rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 980;
+  background: #fffbeb;
+  color: #92400e;
+  border: 2.5px solid #f59e0b;
+  border-radius: 99px;
+  padding: 0.7em 1.5em;
+  font-size: 1.05em;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 0.65em;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.2), 0 0 18px rgba(245, 158, 11, 0.3);
+}
+
+.war-celebrate-card {
+  background: linear-gradient(180deg, #fffbeb, #ffffff 70%) !important;
+  border: 2.5px solid #f59e0b !important;
+  color: #0f172a !important;
+}
+
+.war-team-jump-pill {
+  margin-top: 0.6em;
+  padding: 0.45em 1.1em;
+  border-radius: 99px;
+  background: #f8fafc;
+  border: 2px solid #0284c7;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55em;
+  font-size: 0.92em;
+  color: #0f172a;
+}
+
+
+/* =====================================================================
+   TL ARENA & DRAG RACE GIMMICKS (Light, zero-storage, pure CSS)
+   ===================================================================== */
+.gimmick-road {
+  position: relative;
+  overflow: visible !important;
+  height: 3.1em !important;
+  border-radius: 0.65em;
+  display: flex;
+  align-items: center;
+}
+
+.road-center-dashes {
+  position: absolute;
+  left: 0;
+  right: 2.2em;
+  top: 50%;
+  height: 2px;
+  transform: translateY(-50%);
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.28) 0 12px,
+    transparent 12px 24px
+  );
+  animation: roadScroll 1.6s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes roadScroll {
+  from { background-position-x: 0; }
+  to { background-position-x: -24px; }
+}
+
+.road-marker {
+  position: absolute;
+  top: 0.2em;
+  transform: translateX(-50%);
+  font-size: 0.56em;
+  font-weight: 800;
+  color: rgba(226, 232, 240, 0.45);
+  border-left: 1px dashed rgba(226, 232, 240, 0.25);
+  padding-left: 0.25em;
+  pointer-events: none;
+}
+
+.gimmick-car {
+  z-index: 3;
+  animation: carEngineRev 1.4s ease-in-out infinite;
+}
+
+/* Flip the 🏎️ emoji horizontally so cars face RIGHT toward the finish flag */
+.drag-car-icon {
+  display: inline-block;
+  transform: scaleX(-1);
+}
+
+.gimmick-car.leader-car {
+  animation: carEngineRev 0.9s ease-in-out infinite;
+}
+
+.gimmick-car.nitro-boost {
+  transform: translateY(-50%) scale(1.22);
+  filter: drop-shadow(0 0 12px #f59e0b);
+}
+
+@keyframes carEngineRev {
+  0%, 100% { margin-top: 0; }
+  50% { margin-top: -1.5px; }
+}
+
+.gimmick-crown {
+  position: absolute;
+  top: -1.35em !important;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.95em;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.45));
+  animation: crownBob 1.3s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes crownBob {
+  0%, 100% { transform: translateX(-50%) translateY(0); }
+  50% { transform: translateX(-50%) translateY(-3px); }
+}
+
+.gimmick-exhaust {
+  animation: exhaustFlicker 0.35s ease-in-out infinite alternate;
+}
+
+@keyframes exhaustFlicker {
+  from { opacity: 0.55; transform: scaleX(0.9); }
+  to { opacity: 1; transform: scaleX(1.25); }
+}
+
+.drag-gimmick-pill {
+  font-size: 0.58em;
+  font-weight: 800;
+  padding: 0.14em 0.45em;
+  border-radius: 99px;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.gimmick-pole {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #f59e0b;
+}
+
+.gimmick-turbo {
+  background: #ffedd5;
+  color: #9a3412;
+  border: 1px solid #f97316;
+}
+
+.gimmick-chase {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #38bdf8;
+}
+
+.gimmick-pit {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.gimmick-done {
+  background: #d1fae5;
+  color: #065f46;
+  border: 1px solid #10b981;
+}
+
+/* Head-to-Head Showdown Strip */
+.drag-h2h-card {
+  margin-top: 0;
+  padding: 0.72em 0.95em;
+  border-radius: 0.75em;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55em;
+}
+
+.drag-h2h-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.7em;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #475569;
+}
+
+.drag-h2h-hype {
+  padding: 0.18em 0.6em;
+  border-radius: 99px;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #f59e0b;
+}
+
+.drag-h2h-names {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.85em;
+  font-weight: 800;
+  gap: 0.5em;
+}
+
+.drag-h2h-vs {
+  font-size: 0.72em;
+  font-weight: 900;
+  padding: 0.18em 0.5em;
+  border-radius: 6px;
+  background: #0f172a;
+  color: #ffffff;
+  letter-spacing: 0.06em;
+}
+
+.drag-h2h-bar {
+  display: flex;
+  height: 0.75em;
+  border-radius: 99px;
+  overflow: hidden;
+  background: #e2e8f0;
+  gap: 2px;
+}
+
+.drag-h2h-left,
+.drag-h2h-right {
+  height: 100%;
+  transition: width 0.6s ease;
+}
+
+
+/* =====================================================================
+   TV SCOREBOARD POLISH: Pop number, Hot Corner pin, Milestone, 25s bar
+   ===================================================================== */
+.tv-num-pop {
+  display: inline-block;
+  animation: tvNumPop 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes tvNumPop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.18); filter: brightness(1.15); }
+  100% { transform: scale(1); }
+}
+
+.tv-milestone-pill {
+  font-size: 0.68em;
+  font-weight: 700;
+  padding: 0.12em 0.55em;
+  border-radius: 99px;
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  white-space: nowrap;
+}
+
+.tv-hot-corner-pin {
+  display: flex;
+  gap: 0.4em;
+  margin-bottom: 0.45em;
+  flex-wrap: nowrap;
+}
+
+.tv-hot-corner-chip {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0.28em 0.55em;
+  border-radius: 0.55em;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  font-size: 0.68em;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.tv-hot-corner-chip.rank-1 {
+  background: #fef3c7;
+  border-color: #f59e0b;
+}
+
+.tv-hot-corner-chip.rank-2 {
+  border-color: #0284c7;
+}
+
+.hot-corner-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tv-cycle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  padding: 0.24em 0.6em;
+  border-radius: 99px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+  font-size: 0.72em;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.tv-cycle-track {
+  width: 3.2em;
+  height: 0.32em;
+  border-radius: 99px;
+  background: #cbd5e1;
+  overflow: hidden;
+  display: inline-block;
+}
+
+.tv-cycle-fill {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #0284c7, #10b981);
+  animation: tvCycleFill 25s linear forwards;
+}
+
+@keyframes tvCycleFill {
+  from { width: 0%; }
+  to { width: 100%; }
+}
+
+/* Safe margins so bottom drag-race lane pill never clips on shorter TVs */
+.tv-root.tv-war-mode .tv-drag-strip-card {
+  padding: 0.65em 0.85em 0.8em;
+  overflow: hidden;
+}
+
+.tv-root.tv-war-mode .drag-lane-row {
+  padding: 0.38em 0 !important;
+}
