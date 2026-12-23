@@ -613,3 +613,105 @@ export function cleanupCombinedPrograms(cloudSync = null) {
   return { cleaned, reassigned };
 }
 
+/**
+ * Safely merge duplicate active counselor accounts that share the exact same name
+ * under the same Team Leader (keeping all assigned programs and historical sales).
+ */
+export function mergeDuplicateCounselors(cloudSync = null) {
+  const rows = db.prepare(`
+    SELECT * FROM users
+    WHERE role = 'telecaller' AND active = 1 AND tl_id IS NOT NULL
+    ORDER BY id ASC
+  `).all();
+
+  const groups = new Map();
+  for (const u of rows) {
+    const normName = String(u.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!normName) continue;
+    const key = `${u.tl_id}::${normName}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(u);
+  }
+
+  let mergedCount = 0;
+  let groupsAffected = 0;
+  const insUP = db.prepare('INSERT OR IGNORE INTO user_programs (user_id, program_id) VALUES (?, ?)');
+
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    // Prefer account with a photo, otherwise oldest (lowest id)
+    const keeper = list.find((u) => u.photo_url) || list[0];
+    const dups = list.filter((u) => u.id !== keeper.id);
+    if (!dups.length) continue;
+
+    // Ensure keeper's own program_id is in user_programs
+    if (keeper.program_id) {
+      insUP.run(keeper.id, keeper.program_id);
+      if (cloudSync) cloudSync.queueMutation('user_programs', 'UPSERT', { user_id: keeper.id, program_id: keeper.program_id });
+    }
+
+    let bestPhoto = keeper.photo_url;
+    let bestBirthday = keeper.birthday;
+    let bestHireDate = keeper.hire_date;
+    let bestStreak = keeper.highest_login_streak || 0;
+
+    for (const dup of dups) {
+      // Collect all program assignments from duplicate
+      const dupProgs = db.prepare('SELECT program_id FROM user_programs WHERE user_id = ?').all(dup.id).map((r) => r.program_id);
+      if (dup.program_id && !dupProgs.includes(dup.program_id)) dupProgs.push(dup.program_id);
+
+      for (const pid of dupProgs) {
+        insUP.run(keeper.id, pid);
+        if (cloudSync) cloudSync.queueMutation('user_programs', 'UPSERT', { user_id: keeper.id, program_id: pid });
+      }
+
+      if (!bestPhoto && dup.photo_url) bestPhoto = dup.photo_url;
+      if (!bestBirthday && dup.birthday) bestBirthday = dup.birthday;
+      if (!bestHireDate && dup.hire_date) bestHireDate = dup.hire_date;
+      if ((dup.highest_login_streak || 0) > bestStreak) bestStreak = dup.highest_login_streak;
+
+      // Reassign historical events to keeper (preserving every sale)
+      const affectedEvents = cloudSync ? db.prepare('SELECT id FROM events WHERE telecaller_id = ?').all(dup.id) : [];
+      db.prepare('UPDATE events SET telecaller_id = ? WHERE telecaller_id = ?').run(keeper.id, dup.id);
+      if (cloudSync && affectedEvents.length) {
+        for (const ev of affectedEvents) {
+          const fullEv = db.prepare('SELECT * FROM events WHERE id = ?').get(ev.id);
+          if (fullEv) cloudSync.queueMutation('events', 'UPSERT', fullEv);
+        }
+      }
+
+      // Safely reassign any incentive payouts if table exists
+      try {
+        db.prepare('UPDATE incentive_payouts SET user_id = ? WHERE user_id = ?').run(keeper.id, dup.id);
+      } catch {}
+
+      // Remove duplicate's user_programs and deactivate duplicate account
+      db.prepare('DELETE FROM user_programs WHERE user_id = ?').run(dup.id);
+      db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(dup.id);
+      if (cloudSync) {
+        cloudSync.queueMutation('user_programs', 'DELETE_USER', { user_id: dup.id });
+        const updatedDup = db.prepare('SELECT * FROM users WHERE id = ?').get(dup.id);
+        if (updatedDup) cloudSync.queueMutation('users', 'UPSERT', updatedDup);
+      }
+      mergedCount++;
+    }
+
+    db.prepare(`
+      UPDATE users
+      SET photo_url = ?, birthday = ?, hire_date = ?, highest_login_streak = ?
+      WHERE id = ?
+    `).run(bestPhoto, bestBirthday, bestHireDate, bestStreak, keeper.id);
+
+    if (cloudSync) {
+      const updatedKeeper = db.prepare('SELECT * FROM users WHERE id = ?').get(keeper.id);
+      if (updatedKeeper) cloudSync.queueMutation('users', 'UPSERT', updatedKeeper);
+    }
+    groupsAffected++;
+  }
+
+  if (mergedCount > 0) {
+    console.log(`👥 [Merge] Merged ${mergedCount} duplicate counselor account(s) into ${groupsAffected} primary profile(s).`);
+  }
+  return { merged: mergedCount, profiles: groupsAffected };
+}
+
