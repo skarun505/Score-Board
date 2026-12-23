@@ -236,14 +236,12 @@ export function calculateTlArena(today, customDb = db) {
       }
     }
 
-    // Fair Program-Normalized Race Formula:
-    // 70% weight on average per-program target achievement + 30% weight on overall batch target %.
-    // This ensures TLs with 1 small-target program and TLs with 5+ large-target programs compete fairly.
+    // Honest, exact overall batch goal percentage so the displayed % always matches batch_sales / batch_target.
     const avgProgramPct = progPcts.length > 0
       ? Math.round(progPcts.reduce((sum, v) => sum + v, 0) / progPcts.length)
       : 0;
     const overallPct = batchTarget > 0 ? Math.round((batchSales / batchTarget) * 100) : 0;
-    const pct = Math.round(avgProgramPct * 0.7 + Math.min(120, overallPct) * 0.3);
+    const pct = overallPct;
     const avgPerCounselor = counselors.length > 0 ? Number((todaySales / counselors.length).toFixed(1)) : 0;
 
     const firstName = tl.name.split(' ')[0];
@@ -273,7 +271,7 @@ export function calculateTlArena(today, customDb = db) {
       overall_target_pct: overallPct,
       avg_per_counselor: avgPerCounselor,
     };
-  }).sort((a, b) => b.target_pct - a.target_pct || b.avg_per_counselor - a.avg_per_counselor || b.batch_sales - a.batch_sales);
+  }).sort((a, b) => b.target_pct - a.target_pct || b.batch_sales - a.batch_sales || b.avg_per_counselor - a.avg_per_counselor);
 
   return arenaTeams.map((t, idx) => ({
     ...t,
