@@ -44,44 +44,104 @@ function usePage(items, size, ms) {
   return { slice: items.slice(p * size, p * size + size), page: p, pages };
 }
 
-function CelebrationModal({ batch, milestone, tlArena, onClose }) {
+const HYPE_HEADLINES = [
+  'BOOM! ANOTHER SALE CLOSED!',
+  'UNSTOPPABLE! POINT SCORED!',
+  'THAT’S HOW WE WIN!',
+  'FLOOR ON FIRE! SALE CLOSED!',
+  'BOOM! DEAL SEALED!',
+  'CHAMPION MOVE! SALE CLOSED!',
+];
+
+function CelebrationModal({ batch, milestone, tlArena, programs, onFire, topToday, onClose }) {
   const one = batch.length === 1 ? batch[0] : null;
   const team = one ? (tlArena || []).find((t) => t.tl_id === one.tl?.id) : null;
+  const prog = one ? (programs || []).find((p) => p.id === one.program?.id) : null;
+  const accent = team?.color || '#f59e0b';
+  const headline = HYPE_HEADLINES[(one?.id || batch.length) % HYPE_HEADLINES.length];
+  const hotInfo = one ? (onFire || []).find((u) => u.id === one.telecaller?.id) : null;
+  const callerToday = one ? (topToday || []).find((u) => u.id === one.telecaller?.id) : null;
+  const progPct = prog && prog.daily_target > 0
+    ? Math.min(100, Math.round(((prog.batch_sales ?? prog.sales ?? 0) / prog.daily_target) * 100))
+    : 0;
+
   return (
     <div className="tv-celebrate-overlay" onClick={onClose} title="Click anywhere to dismiss">
-      <div className="celebrate-backdrop-glow" />
-      <div className="celebrate-card war-celebrate-card" onClick={(e) => e.stopPropagation()}>
+      <div className="celebrate-backdrop-glow" style={{ background: `radial-gradient(circle, ${accent}33 0%, transparent 70%)` }} />
+      <div
+        className="celebrate-card war-celebrate-card"
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          borderColor: accent,
+          boxShadow: `0 24px 64px rgba(15, 23, 42, 0.35), 0 0 40px ${accent}55`,
+          position: 'relative',
+          overflow: 'hidden',
+        }}
+      >
         {milestone && (
-          <div className="celebrate-milestone-pill">
+          <div className="celebrate-milestone-pill" style={{ background: accent, color: '#ffffff' }}>
             <i className="fas fa-trophy"></i> {milestone.label}
           </div>
         )}
         {one ? (
           <>
-            <div className="celebrate-avatar-ring">
-              <Avatar p={one.telecaller} big />
+            <div className="war-shockwave-wrap">
+              <span className="war-shockwave-ring" style={{ borderColor: accent }} />
+              <div className="celebrate-avatar-ring" style={{ borderColor: accent, boxShadow: `0 0 28px ${accent}66` }}>
+                <Avatar p={one.telecaller} big />
+              </div>
             </div>
-            <div className="celebrate-kicker">
-              <i className="fas fa-bolt"></i> SALE CLOSED! <i className="fas fa-bolt"></i>
+            <div className="celebrate-kicker" style={{ color: accent }}>
+              <i className="fas fa-bolt"></i> {headline} <i className="fas fa-bolt"></i>
             </div>
             <div className="celebrate-name">{one.telecaller.name}</div>
             <div className="celebrate-details">
               <span className="celebrate-prog" title={one.program.name}>
-                <i className="fas fa-building"></i> {getCleanProgramName(one.program.name)}
+                <i className="fas fa-building" style={{ color: accent }}></i> {getCleanProgramName(one.program.name)}
               </span>
               <span className="celebrate-divider">•</span>
-              <span className="celebrate-tl"><i className="fas fa-user-tie"></i> TL: {one.tl.name}</span>
+              <span className="celebrate-tl"><i className="fas fa-user-tie" style={{ color: accent }}></i> TL: {one.tl.name}</span>
             </div>
+
+            {/* Streak / Today Sales Badge */}
+            {(hotInfo || callerToday) && (
+              <div className="war-caller-badges">
+                {callerToday && (
+                  <span className="war-caller-pill">
+                    <i className="fas fa-star"></i> Sale #{callerToday.sales} Today
+                  </span>
+                )}
+                {hotInfo && (
+                  <span className="war-caller-pill is-fire">
+                    <i className="fas fa-fire"></i> ON FIRE · {hotInfo.recent_sales} in 60m!
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* Live Program Progress Bar Jump */}
+            {prog && (
+              <div className="war-prog-jump-box">
+                <div className="war-prog-jump-meta">
+                  <span>{prog.name}{prog.batch_name ? ` · ${prog.batch_name}` : ''}</span>
+                  <b>{prog.batch_sales ?? prog.sales ?? 0} / {prog.daily_target} ({progPct}%)</b>
+                </div>
+                <div className="war-prog-jump-track">
+                  <div className="war-prog-jump-fill" style={{ width: `${progPct}%`, background: accent }} />
+                </div>
+              </div>
+            )}
+
             {team && (
-              <div className="war-team-jump-pill" style={{ borderColor: team.color }}>
+              <div className="war-team-jump-pill" style={{ borderColor: accent }}>
                 <span>Team {team.tl_name}</span>
-                <strong>→ {team.batch_sales} / {team.batch_target} ({team.target_pct}%)</strong>
+                <strong style={{ color: accent }}>→ {team.batch_sales} / {team.batch_target} ({team.target_pct}%)</strong>
               </div>
             )}
           </>
         ) : (
           <>
-            <div className="celebrate-kicker">
+            <div className="celebrate-kicker" style={{ color: '#b45309' }}>
               <i className="fas fa-fire"></i> MASSIVE SALES BURST! <i className="fas fa-fire"></i>
             </div>
             <div className="celebrate-name">{batch.length} NEW SALES CLOSED!</div>
@@ -95,8 +155,12 @@ function CelebrationModal({ batch, milestone, tlArena, onClose }) {
             </div>
           </>
         )}
-        <div style={{ fontSize: '0.85em', color: '#94a3b8', marginTop: '0.4em' }}>
+        <div className="war-dismiss-hint">
           <i className="fas fa-info-circle"></i> Auto-closing · Click backdrop to dismiss
+        </div>
+        {/* 5-second shrinking countdown bar */}
+        <div className="war-popup-timer-track">
+          <div className="war-popup-timer-fill" style={{ background: accent }} />
         </div>
       </div>
     </div>
@@ -903,7 +967,16 @@ export default function TVPage() {
       </main>
 
       {/* Full-Screen Mind-Blowing Celebration Modal */}
-      {celebration && <CelebrationModal {...celebration} tlArena={tlArena} onClose={() => setCelebration(null)} />}
+      {celebration && (
+        <CelebrationModal
+          {...celebration}
+          tlArena={tlArena}
+          programs={snap.programs}
+          onFire={onFireUsers}
+          topToday={snap.top_today}
+          onClose={() => setCelebration(null)}
+        />
+      )}
 
       {/* 🔥 Privacy-Safe Incentive Slab Tier Unlocked Banner */}
       {slabCelebration && (
