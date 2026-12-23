@@ -813,23 +813,22 @@ export default function TVPage() {
                     const isBoosting = celebration?.batch?.some((e) => e.tl?.id === team.tl_id);
 
                     return (
-                      <div key={team.tl_id} className={`drag-lane-row drag-lane-stacked ${isFirst ? 'is-leader-lane' : ''}`}>
-                        <div className="drag-lane-top-row" style={{ borderLeftColor: team.color }}>
-                          <div className="drag-lane-tl-hero" title={team.tl_name || team.team_name}>
-                            <span className="drag-lane-rank-icon">{rankIcon}</span>
-                            <span className="drag-lane-tl-name">{team.tl_name || team.team_name.replace('Team ', '')}</span>
-                          </div>
-                          <div className="drag-lane-stats-right">
-                            <span className="drag-lane-pct-big" style={{ color: team.color }}>
-                              {team.batch_sales}/{team.batch_target} · <b>{team.target_pct}%</b>
-                            </span>
+                      <div key={team.tl_id} className={`drag-lane-row ${isFirst ? 'is-leader-lane' : ''}`} style={{ padding: '0.55em 0', gap: '0.75em', alignItems: 'center' }}>
+                        <div className="drag-lane-meta" style={{ borderLeftColor: team.color, width: 'auto', minWidth: '11em', maxWidth: '13em' }}>
+                          <span className="drag-lane-team" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: '0.92em' }} title={team.tl_name || team.team_name}>
+                            {rankIcon} {team.tl_name || team.team_name.replace('Team ', '')}
+                          </span>
+                          <span className="drag-lane-pct" style={{ color: team.color, fontSize: '0.8em' }}>
+                            {team.batch_sales} / {team.batch_target} · {team.target_pct}%
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35em', flexWrap: 'wrap', marginTop: '0.15em' }}>
                             <span className={`drag-gap-tag ${isFirst ? 'is-crowned' : ''}`}>
-                              {teamLeft === 0 ? 'HIT' : `${teamLeft} left`}
+                              {teamLeft === 0 ? 'TARGET HIT' : `${teamLeft} left`}
                             </span>
                             <span className={`drag-gimmick-pill ${statusBadge.cls}`}>{statusBadge.text}</span>
                           </div>
                         </div>
-                        <div className={`drag-lane-asphalt gimmick-road ${isBoosting ? 'is-boosting' : ''}`} style={{ width: '100%' }}>
+                        <div className={`drag-lane-asphalt gimmick-road ${isBoosting ? 'is-boosting' : ''}`}>
                           <span className="road-marker" style={{ left: '25%' }}>25%</span>
                           <span className="road-marker" style={{ left: '50%' }}>50%</span>
                           <span className="road-marker" style={{ left: '75%' }}>75%</span>
