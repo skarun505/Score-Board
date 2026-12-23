@@ -2664,43 +2664,83 @@ export default function TLPage() {
               >
                 <i className="fas fa-pencil" /> Edit Details
               </button>
-              <select
-                value={selected.program_id || ''}
-                disabled={busy}
-                title="Quick-change counselor's assigned program"
+              <div
                 style={{
                   flex: '1 1 100%',
-                  padding: '0.5rem 0.75rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.35rem',
+                  padding: '0.5rem 0.65rem',
                   borderRadius: '0.7rem',
                   border: '1.5px solid #cbd5e1',
-                  fontWeight: 700,
-                  fontSize: '0.88rem',
                   background: '#f8fafc',
-                  color: '#0f172a',
-                }}
-                onChange={async (e) => {
-                  const newPid = Number(e.target.value);
-                  if (!newPid || newPid === selected.program_id) return;
-                  setBusy(true);
-                  try {
-                    await api(`/api/tl/counselors/${selected.id}`, {
-                      method: 'PATCH',
-                      token,
-                      body: { program_id: newPid },
-                    });
-                    const progObj = programs.find((p) => p.id === newPid);
-                    setSelected((prev) => prev ? { ...prev, program_id: newPid, program_name: progObj?.name || prev.program_name } : prev);
-                    loadTeam();
-                  } catch (ex) {
-                    alert(ex.message || 'Failed to change program');
-                  }
-                  setBusy(false);
                 }}
               >
-                {programs.map((p) => (
-                  <option key={p.id} value={p.id}>📌 Program: {p.name}</option>
-                ))}
-              </select>
+                <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#334155' }}>
+                  <i className="fas fa-layer-group" /> Assigned Programs (tap to toggle 1 or more):
+                </span>
+                <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                  {programs.map((p) => {
+                    const currentIds = (selected.assigned_programs?.length
+                      ? selected.assigned_programs.map((ap) => ap.id)
+                      : (selected.program_id ? [selected.program_id] : []));
+                    const isAssigned = currentIds.includes(p.id);
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          let nextIds;
+                          if (isAssigned) {
+                            if (currentIds.length <= 1) return; // keep at least 1 program
+                            nextIds = currentIds.filter((id) => id !== p.id);
+                          } else {
+                            nextIds = [...currentIds, p.id];
+                          }
+                          setBusy(true);
+                          try {
+                            await api(`/api/tl/counselors/${selected.id}`, {
+                              method: 'PATCH',
+                              token,
+                              body: { program_id: nextIds[0], program_ids: nextIds },
+                            });
+                            const nextAssigned = programs
+                              .filter((pr) => nextIds.includes(pr.id))
+                              .map((pr) => ({ id: pr.id, name: pr.name }));
+                            setSelected((prev) => prev ? {
+                              ...prev,
+                              program_id: nextIds[0],
+                              program_name: nextAssigned[0]?.name || prev.program_name,
+                              assigned_programs: nextAssigned,
+                            } : prev);
+                            if (!nextIds.includes(selectedActionProgId)) {
+                              setSelectedActionProgId(nextIds[0]);
+                            }
+                            loadTeam();
+                          } catch (ex) {
+                            alert(ex.message || 'Failed to update assigned programs');
+                          }
+                          setBusy(false);
+                        }}
+                        style={{
+                          padding: '0.25rem 0.65rem',
+                          borderRadius: '99px',
+                          fontSize: '0.76rem',
+                          fontWeight: 700,
+                          cursor: isAssigned && currentIds.length <= 1 ? 'default' : 'pointer',
+                          border: isAssigned ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                          background: isAssigned ? '#2563eb' : '#ffffff',
+                          color: isAssigned ? '#ffffff' : '#334155',
+                        }}
+                        title={isAssigned ? (currentIds.length <= 1 ? 'At least 1 program required' : `Remove ${p.name}`) : `Also assign ${p.name}`}
+                      >
+                        {isAssigned ? '✓ ' : '+ '}{p.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             <div className="tl-sheet-input-wrap">
