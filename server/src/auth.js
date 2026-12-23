@@ -34,9 +34,9 @@ export function requireAuth(roles = []) {
   };
 }
 
-const allowPublicTv = () => process.env.ALLOW_PUBLIC_TV === 'true';
+const allowPublicTv = () => process.env.ALLOW_PUBLIC_TV !== 'false';
 
-/** Allows either the secret TV key (?key=...), a valid login token, or keyless viewing only when ALLOW_PUBLIC_TV=true. */
+/** Allows either the secret TV key (?key=...), a valid login token, or keyless /tv viewing unless ALLOW_PUBLIC_TV=false. */
 export function tvOrAuth(req, res, next) {
   const key = req.query.key;
   if (key && process.env.TV_KEY && key === process.env.TV_KEY) return next();

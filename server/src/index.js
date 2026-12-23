@@ -48,8 +48,8 @@ io.use((socket, next) => {
   try {
     if (token) { verifyToken(token); return next(); }
   } catch { /* fall through */ }
-  // Keyless local TV access is only permitted when explicitly opted in via ALLOW_PUBLIC_TV=true
-  if (!tvKey && !token && process.env.ALLOW_PUBLIC_TV === 'true') return next();
+  // Keyless /tv access is enabled by default unless explicitly locked down with ALLOW_PUBLIC_TV=false
+  if (!tvKey && !token && process.env.ALLOW_PUBLIC_TV !== 'false') return next();
   next(new Error('unauthorized'));
 });
 io.on('connection', (socket) => socket.emit('snapshot', getSnapshot()));

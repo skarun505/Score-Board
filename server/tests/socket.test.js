@@ -48,9 +48,9 @@ describe('Real-time Socket.IO Layer Tests', () => {
     });
   });
 
-  test('Reject unauthenticated TV socket & dashboard when ALLOW_PUBLIC_TV is not true', async () => {
+  test('Reject unauthenticated TV socket & dashboard when ALLOW_PUBLIC_TV is false', async () => {
     const prev = process.env.ALLOW_PUBLIC_TV;
-    delete process.env.ALLOW_PUBLIC_TV;
+    process.env.ALLOW_PUBLIC_TV = 'false';
     try {
       const res = await request(app).get('/api/dashboard');
       assert.equal(res.status, 401);
