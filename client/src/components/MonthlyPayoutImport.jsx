@@ -9,6 +9,7 @@ export default function MonthlyPayoutImport({ token }) {
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [err, setErr] = useState('');
+  const [dragging, setDragging] = useState(false);
   const [subTab, setSubTab] = useState('summary'); // summary | dsa | tl | asm
   const [tlSplitPct, setTlSplitPct] = useState(75);
   const [excludedTls, setExcludedTls] = useState([]);
@@ -37,9 +38,12 @@ export default function MonthlyPayoutImport({ token }) {
     setBusy(false);
   }
 
-  function handleFileChange(e) {
-    const file = e.target.files?.[0];
+  function processFile(file) {
     if (!file) return;
+    if (!/\.(xlsx|xls|csv)$/i.test(file.name || '')) {
+      setErr('Please drop a valid .xlsx, .xls, or .csv file.');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const info = { name: file.name, base64: String(reader.result || '') };
@@ -47,6 +51,32 @@ export default function MonthlyPayoutImport({ token }) {
       runImport(info);
     };
     reader.readAsDataURL(file);
+  }
+
+  function handleFileChange(e) {
+    processFile(e.target.files?.[0]);
+    e.target.value = '';
+  }
+
+  function handleDragOver(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!dragging) setDragging(true);
+  }
+
+  function handleDragLeave(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.currentTarget.contains(e.relatedTarget)) return;
+    setDragging(false);
+  }
+
+  function handleDrop(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragging(false);
+    const file = e.dataTransfer?.files?.[0];
+    if (file) processFile(file);
   }
 
   async function handleExportXlsx() {
@@ -85,7 +115,18 @@ export default function MonthlyPayoutImport({ token }) {
   }
 
   return (
-    <section className="admin-card" style={{ padding: '1.15rem' }}>
+    <section
+      className="admin-card"
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      style={{
+        padding: '1.15rem',
+        border: dragging ? '2px dashed #059669' : undefined,
+        background: dragging ? '#ecfdf5' : undefined,
+        transition: 'background 0.15s ease, border-color 0.15s ease',
+      }}
+    >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.8rem', marginBottom: '1rem' }}>
         <div>
           <h3 style={{ margin: 0, fontWeight: 900 }}>
@@ -127,13 +168,27 @@ export default function MonthlyPayoutImport({ token }) {
       )}
 
       {!report && !busy && (
-        <div style={{ border: '2px dashed #cbd5e1', borderRadius: '0.85rem', padding: '2.2rem 1rem', textAlign: 'center', background: '#f8fafc' }}>
-          <i className="fas fa-cloud-arrow-up" style={{ fontSize: '2.2rem', color: '#059669', marginBottom: '0.6rem' }} />
-          <div style={{ fontWeight: 800, fontSize: '1rem', color: '#0f172a' }}>Drop your monthly Incentive Raw Data file here</div>
-          <p className="muted" style={{ fontSize: '0.84rem', margin: '0.3rem 0 0' }}>
-            Supports the exact <code>DSA &amp; TL Incentive file</code> format (auto-detects the Raw Data &amp; TL Targets sheets).
+        <label
+          style={{
+            display: 'block',
+            cursor: 'pointer',
+            border: dragging ? '2.5px dashed #059669' : '2px dashed #cbd5e1',
+            borderRadius: '0.85rem',
+            padding: '2.4rem 1rem',
+            textAlign: 'center',
+            background: dragging ? '#d1fae5' : '#f8fafc',
+            transition: 'all 0.15s ease',
+          }}
+        >
+          <input type="file" accept=".xlsx,.xls,.csv" onChange={handleFileChange} style={{ display: 'none' }} disabled={busy} />
+          <i className="fas fa-cloud-arrow-up" style={{ fontSize: '2.4rem', color: '#059669', marginBottom: '0.6rem' }} />
+          <div style={{ fontWeight: 800, fontSize: '1.02rem', color: '#0f172a' }}>
+            {dragging ? 'Release to upload & auto-calculate!' : 'Drag & drop your monthly Incentive Excel file here'}
+          </div>
+          <p className="muted" style={{ fontSize: '0.84rem', margin: '0.35rem 0 0' }}>
+            or click anywhere here to browse · supports <b>.xlsx</b>, <b>.xls</b>, and <b>.csv</b>
           </p>
-        </div>
+        </label>
       )}
 
       {report && (
