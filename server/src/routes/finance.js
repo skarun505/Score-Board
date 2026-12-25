@@ -525,15 +525,49 @@ router.get('/export.csv', (req, res) => {
 });
 
 /* ---------- Monthly Excel/CSV Payout Import (Zero-Storage In-Memory Engine) ---------- */
+const MONTHLY_SETTINGS_KEY = 'monthly_payout_settings_json';
+
+function readMonthlySettings() {
+  try {
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(MONTHLY_SETTINGS_KEY);
+    if (row?.value) return JSON.parse(row.value);
+  } catch {}
+  return {
+    tl_split_pct: 75,
+    policy_ineligible_tls: [],
+    atl_map: { abyb: 'Pawan Maddeshiya' },
+  };
+}
+
+router.get('/monthly-settings', (req, res) => {
+  res.json(readMonthlySettings());
+});
+
+router.put('/monthly-settings', (req, res) => {
+  const { tl_split_pct = 75, policy_ineligible_tls = [], atl_map = {} } = req.body || {};
+  const payload = {
+    tl_split_pct: Math.min(100, Math.max(0, Number(tl_split_pct) || 75)),
+    policy_ineligible_tls: Array.isArray(policy_ineligible_tls) ? policy_ineligible_tls : [],
+    atl_map: atl_map && typeof atl_map === 'object' ? atl_map : {},
+  };
+  const json = JSON.stringify(payload);
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run(MONTHLY_SETTINGS_KEY, json);
+  try { cloudSync.queueMutation('settings', 'UPSERT', { key: MONTHLY_SETTINGS_KEY, value: json }); } catch {}
+  audit(req.user.id, 'finance.monthly_settings', 'settings', 0, payload);
+  res.json({ ok: true, ...payload });
+});
+
 router.post('/monthly-import', (req, res) => {
   try {
+    const saved = readMonthlySettings();
     const {
       file_base64,
       filename = 'upload.xlsx',
       tl_targets,
-      tl_split_pct = 75,
-      policy_ineligible_tls = [],
-      atl_map = {},
+      tl_split_pct = saved.tl_split_pct,
+      policy_ineligible_tls = saved.policy_ineligible_tls,
+      atl_map = saved.atl_map,
     } = req.body || {};
 
     if (!file_base64) {
@@ -555,6 +589,7 @@ router.post('/monthly-import', (req, res) => {
       tlSplitPct: Number(tl_split_pct) || 75,
       policyIneligibleTls: Array.isArray(policy_ineligible_tls) ? policy_ineligible_tls : [],
       atlMap: atl_map || {},
+      employeeCodes: parsed.employee_codes || {},
     });
 
     audit(req.user.id, 'finance.monthly_import', 'finance', 0, {

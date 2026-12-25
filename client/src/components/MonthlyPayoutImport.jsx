@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 
 const fmt = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
@@ -9,11 +9,38 @@ export default function MonthlyPayoutImport({ token }) {
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [err, setErr] = useState('');
+  const [savedMsg, setSavedMsg] = useState('');
   const [dragging, setDragging] = useState(false);
   const [subTab, setSubTab] = useState('summary'); // summary | dsa | tl | asm
   const [tlSplitPct, setTlSplitPct] = useState(75);
   const [excludedTls, setExcludedTls] = useState([]);
   const [atlMap, setAtlMap] = useState({ abyb: 'Pawan Maddeshiya' });
+
+  useEffect(() => {
+    api('/api/finance/monthly-settings', { token })
+      .then((s) => {
+        if (typeof s.tl_split_pct === 'number') setTlSplitPct(s.tl_split_pct);
+        if (Array.isArray(s.policy_ineligible_tls)) setExcludedTls(s.policy_ineligible_tls);
+        if (s.atl_map && typeof s.atl_map === 'object') setAtlMap(s.atl_map);
+      })
+      .catch(() => {});
+  }, [token]);
+
+  async function saveSettings(next) {
+    try {
+      await api('/api/finance/monthly-settings', {
+        method: 'PUT',
+        token,
+        body: {
+          tl_split_pct: next.tlSplitPct ?? tlSplitPct,
+          policy_ineligible_tls: next.excludedTls ?? excludedTls,
+          atl_map: next.atlMap ?? atlMap,
+        },
+      });
+      setSavedMsg('Saved');
+      setTimeout(() => setSavedMsg(''), 2000);
+    } catch {}
+  }
 
   async function runImport(info, overrides = {}) {
     if (!info?.base64) return;
@@ -111,6 +138,7 @@ export default function MonthlyPayoutImport({ token }) {
       ? excludedTls.filter((x) => x !== tlName)
       : [...excludedTls, tlName];
     setExcludedTls(next);
+    saveSettings({ excludedTls: next });
     if (fileInfo) runImport(fileInfo, { excludedTls: next });
   }
 
@@ -196,11 +224,22 @@ export default function MonthlyPayoutImport({ token }) {
           {/* File & Cleanup Badge */}
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '0.9rem', fontSize: '0.8rem' }}>
             <span className="pill blue"><i className="fas fa-file" /> {report.filename} ({report.sheet_name})</span>
+            {report.anomalies?.employee_codes_found > 0 && (
+              <span className="pill green">
+                <i className="fas fa-id-badge" /> {report.anomalies.employee_codes_found} HR codes matched
+              </span>
+            )}
+            {report.anomalies?.auto_eligibility_count > 0 && (
+              <span className="pill blue">
+                <i className="fas fa-robot" /> Auto-classified {report.anomalies.auto_eligibility_count} fee eligibilities
+              </span>
+            )}
             {report.anomalies?.trimmed_spaces_fixed > 0 && (
               <span className="pill amber">
                 <i className="fas fa-wand-magic-sparkles" /> Auto-cleaned {report.anomalies.trimmed_spaces_fixed} trailing-space rows
               </span>
             )}
+            {savedMsg && <span className="pill green"><i className="fas fa-check" /> Settings {savedMsg}</span>}
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', marginLeft: 'auto', fontWeight: 700, color: '#334155' }}>
               TL Split %:
               <input
@@ -211,6 +250,7 @@ export default function MonthlyPayoutImport({ token }) {
                 onChange={(e) => {
                   const v = Number(e.target.value);
                   setTlSplitPct(v);
+                  saveSettings({ tlSplitPct: v });
                   if (fileInfo) runImport(fileInfo, { tlSplitPct: v });
                 }}
                 style={{ width: '58px', padding: '0.2rem 0.4rem', borderRadius: '0.4rem', border: '1px solid #cbd5e1' }}
@@ -262,12 +302,13 @@ export default function MonthlyPayoutImport({ token }) {
               <table className="admin-table">
                 <thead>
                   <tr>
-                    <th>Role</th><th>Name</th><th>Program</th><th>DSA</th><th>TL/ATL</th><th>ASM</th><th>Total</th><th>Remarks</th>
+                    <th>Emp Code</th><th>Role</th><th>Name</th><th>Program</th><th>DSA</th><th>TL/ATL</th><th>ASM</th><th>Total</th><th>Remarks</th>
                   </tr>
                 </thead>
                 <tbody>
                   {report.summary_rows.map((r, i) => (
                     <tr key={i}>
+                      <td className="muted" style={{ fontFamily: 'monospace' }}>{r.employee_code || '-'}</td>
                       <td><span className={`pill ${r.role === 'TL' || r.role === 'ATL' ? 'amber' : r.role === 'ASM' ? 'blue' : 'green'}`}>{r.role}</span></td>
                       <td><b>{r.name}</b></td>
                       <td>{r.program}</td>
@@ -347,12 +388,13 @@ export default function MonthlyPayoutImport({ token }) {
               <table className="admin-table">
                 <thead>
                   <tr>
-                    <th>ASM</th><th>CPA Eligible</th><th>Breakdown by Program</th><th>Weighted Payout</th>
+                    <th>Emp Code</th><th>ASM</th><th>CPA Eligible</th><th>Breakdown by Program</th><th>Weighted Payout</th>
                   </tr>
                 </thead>
                 <tbody>
                   {report.asm_rows.map((r, i) => (
                     <tr key={i}>
+                      <td className="muted" style={{ fontFamily: 'monospace' }}>{r.employee_code || '-'}</td>
                       <td><b>{r.asm}</b></td>
                       <td><b>{r.cpa_eligible}</b></td>
                       <td style={{ fontSize: '0.8rem' }}>

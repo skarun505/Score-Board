@@ -252,6 +252,7 @@ export function parseMonthlyWorkbook(buffer) {
   }
 
   let trimmedSpacesFixed = 0;
+  let autoEligibilityCount = 0;
   const parsed = [];
   for (let i = 1; i < rawRows.length; i++) {
     const r = rawRows[i];
@@ -271,12 +272,26 @@ export function parseMonthlyWorkbook(buffer) {
     const statusRaw = cleanStr(colIdx.incentiveStatus !== -1 ? r[colIdx.incentiveStatus] : '');
     const learnerStatus = cleanStr(colIdx.learnerStatus !== -1 ? r[colIdx.learnerStatus] : 'Active');
     let eligibility = 'Eligible';
-    if (/quit/i.test(statusRaw) || /quit/i.test(learnerStatus)) {
-      eligibility = 'Quit';
-    } else if (/not\s*eligible/i.test(statusRaw)) {
-      eligibility = 'Not Eligible';
-    } else if (statusRaw) {
-      eligibility = statusRaw;
+    if (statusRaw) {
+      if (/quit/i.test(statusRaw) || /quit/i.test(learnerStatus)) {
+        eligibility = 'Quit';
+      } else if (/not\s*eligible/i.test(statusRaw)) {
+        eligibility = 'Not Eligible';
+      } else {
+        eligibility = statusRaw;
+      }
+    } else {
+      // Auto-compute eligibility from Learner Status & Term 1 fee columns when Incentive Status is blank
+      autoEligibilityCount++;
+      const t1Fee = Number(colIdx.t1Fee !== -1 ? r[colIdx.t1Fee] : 0) || 0;
+      const t1Rec = Number(colIdx.t1Received !== -1 ? r[colIdx.t1Received] : 0) || 0;
+      if (/quit/i.test(learnerStatus)) {
+        eligibility = 'Quit';
+      } else if (t1Fee > 0 && t1Rec + 1 < t1Fee) {
+        eligibility = 'Not Eligible';
+      } else {
+        eligibility = 'Eligible';
+      }
     }
 
     parsed.push({
@@ -315,12 +330,56 @@ export function parseMonthlyWorkbook(buffer) {
     }
   }
 
+  // Optional: extract HR payroll Employee Codes from "Incentive Summary" & "ASM Data" sheets
+  const employeeCodeMap = {};
+  const addEmpCode = (nameOrEmail, code) => {
+    const k = normKey(nameOrEmail);
+    const c = cleanStr(code);
+    if (k && c && c !== '0' && !/^employee code$/i.test(c) && !/^emp code$/i.test(c)) {
+      employeeCodeMap[k] = c;
+    }
+  };
+  const sumSheetName = sheetNames.find((s) => /incentive\s*summary/i.test(s));
+  if (sumSheetName) {
+    const sRows = XLSX.utils.sheet_to_json(wb.Sheets[sumSheetName], { header: 1, defval: '' });
+    const hdrRowIdx = sRows.findIndex((row) => row.some((c) => /employee\s*code/i.test(String(c))));
+    if (hdrRowIdx !== -1) {
+      const sh = sRows[hdrRowIdx].map((x) => normKey(x));
+      const iCode = sh.findIndex((h) => h.includes('employee code'));
+      const iName = sh.findIndex((h) => h.includes('name') || h.includes('dsa'));
+      for (let i = hdrRowIdx + 1; i < sRows.length; i++) {
+        addEmpCode(sRows[i]?.[iName], sRows[i]?.[iCode]);
+      }
+    }
+  }
+  const asmSheetName = sheetNames.find((s) => /asm\s*data/i.test(s));
+  if (asmSheetName) {
+    const aRows = XLSX.utils.sheet_to_json(wb.Sheets[asmSheetName], { header: 1, defval: '' });
+    const hdrRowIdx = aRows.findIndex((row) => row.some((c) => /emp\s*code/i.test(String(c))));
+    if (hdrRowIdx !== -1) {
+      const ah = aRows[hdrRowIdx].map((x) => normKey(x));
+      const iCode = ah.findIndex((h) => h.includes('emp code'));
+      const iName = ah.findIndex((h) => h === 'name');
+      const iAsm = ah.findIndex((h) => h === 'asm');
+      for (let i = hdrRowIdx + 1; i < aRows.length; i++) {
+        const row = aRows[i];
+        const code = row?.[iCode];
+        if (!code) continue;
+        if (iName !== -1) addEmpCode(row[iName], code);
+        if (iAsm !== -1) addEmpCode(row[iAsm], code);
+      }
+    }
+  }
+
   return {
     sheet_name: rawSheetName,
     rows: parsed,
     tl_targets: tlTargetsFromSheet,
+    employee_codes: employeeCodeMap,
     anomalies: {
       trimmed_spaces_fixed: trimmedSpacesFixed,
+      auto_eligibility_count: autoEligibilityCount,
+      employee_codes_found: Object.keys(employeeCodeMap).length,
     },
   };
 }
@@ -336,7 +395,15 @@ export function computeMonthlyPayoutReport(rows = [], options = {}) {
     policyIneligibleTls = [],
     atlMap = {},
     asmWeights = {},
+    employeeCodes = {},
   } = options;
+  const getEmpCode = (name) => {
+    const k = normKey(name);
+    if (!k) return '';
+    if (employeeCodes[k]) return employeeCodes[k];
+    const partial = Object.entries(employeeCodes).find(([ek]) => ek.startsWith(k + ' ') || k.startsWith(ek + ' '));
+    return partial ? partial[1] : '';
+  };
 
   const ineligibleSet = new Set(policyIneligibleTls.map((x) => normKey(x)));
 
@@ -482,6 +549,7 @@ export function computeMonthlyPayoutReport(rows = [], options = {}) {
     }
     const asmAmount = totalWeightedCpa > 0 ? (weightedSum / totalWeightedCpa) * totalAsmPool : 0;
     asmRows.push({
+      employee_code: getEmpCode(a.asm),
       asm: a.asm,
       cpa_eligible: a.total,
       by_program: a.by_program,
@@ -495,6 +563,7 @@ export function computeMonthlyPayoutReport(rows = [], options = {}) {
   for (const t of tlRows) {
     if (t.tl_amount > 0 || t.policy_excluded) {
       summaryRows.push({
+        employee_code: getEmpCode(t.tl_name),
         role: 'TL',
         name: t.tl_name,
         program: t.program,
@@ -507,6 +576,7 @@ export function computeMonthlyPayoutReport(rows = [], options = {}) {
     }
     if (t.atl_name && t.atl_amount > 0) {
       summaryRows.push({
+        employee_code: getEmpCode(t.atl_name),
         role: 'ATL',
         name: t.atl_name,
         program: t.program,
@@ -521,6 +591,7 @@ export function computeMonthlyPayoutReport(rows = [], options = {}) {
   for (const d of dsaRows) {
     if (d.dsa_total > 0) {
       summaryRows.push({
+        employee_code: getEmpCode(d.dsa),
         role: 'DSA',
         name: d.dsa,
         program: d.program,
@@ -535,6 +606,7 @@ export function computeMonthlyPayoutReport(rows = [], options = {}) {
   for (const a of asmRows) {
     if (a.asm_amount > 0) {
       summaryRows.push({
+        employee_code: a.employee_code || getEmpCode(a.asm),
         role: 'ASM',
         name: a.asm,
         program: 'Across Program',
@@ -576,6 +648,7 @@ export function buildMonthlyExportWorkbook(report) {
 
   const summarySheet = XLSX.utils.json_to_sheet(
     (report.summary_rows || []).map((r) => ({
+      'Employee Code': r.employee_code || '',
       Role: r.role,
       Name: r.name,
       Program: r.program,
@@ -624,6 +697,7 @@ export function buildMonthlyExportWorkbook(report) {
 
   const asmSheet = XLSX.utils.json_to_sheet(
     (report.asm_rows || []).map((r) => ({
+      'Emp Code': r.employee_code || '',
       ASM: r.asm,
       'CPA Eligible': r.cpa_eligible,
       'ASM Allocation': r.asm_amount,
