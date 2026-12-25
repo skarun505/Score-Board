@@ -8,6 +8,11 @@ import {
   seedDefaultIncentiveSlabs,
   ensureDefaultUserPrograms,
 } from '../services/incentives.js';
+import {
+  parseMonthlyWorkbook,
+  computeMonthlyPayoutReport,
+  buildMonthlyExportWorkbook,
+} from '../services/monthlyPayout.js';
 
 const router = Router();
 
@@ -517,6 +522,74 @@ router.get('/export.csv', (req, res) => {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="incentive-payouts-${new Date().toISOString().slice(0, 10)}.csv"`);
   res.send('\uFEFF' + lines.join('\r\n'));
+});
+
+/* ---------- Monthly Excel/CSV Payout Import (Zero-Storage In-Memory Engine) ---------- */
+router.post('/monthly-import', (req, res) => {
+  try {
+    const {
+      file_base64,
+      filename = 'upload.xlsx',
+      tl_targets,
+      tl_split_pct = 75,
+      policy_ineligible_tls = [],
+      atl_map = {},
+    } = req.body || {};
+
+    if (!file_base64) {
+      return res.status(400).json({ error: 'Please upload an .xlsx or .csv file.' });
+    }
+    const cleanBase64 = String(file_base64).includes(',')
+      ? String(file_base64).split(',').pop()
+      : String(file_base64);
+    const buf = Buffer.from(cleanBase64, 'base64');
+    if (buf.length === 0) return res.status(400).json({ error: 'Uploaded file is empty.' });
+
+    const parsed = parseMonthlyWorkbook(buf);
+    const effectiveTlTargets = Array.isArray(tl_targets) && tl_targets.length > 0
+      ? tl_targets
+      : parsed.tl_targets;
+
+    const report = computeMonthlyPayoutReport(parsed.rows, {
+      tlTargets: effectiveTlTargets,
+      tlSplitPct: Number(tl_split_pct) || 75,
+      policyIneligibleTls: Array.isArray(policy_ineligible_tls) ? policy_ineligible_tls : [],
+      atlMap: atl_map || {},
+    });
+
+    audit(req.user.id, 'finance.monthly_import', 'finance', 0, {
+      filename,
+      rows: parsed.rows.length,
+      grand_total: report.totals.grand_total,
+    });
+
+    res.json({
+      ok: true,
+      filename,
+      sheet_name: parsed.sheet_name,
+      anomalies: parsed.anomalies,
+      tl_targets: effectiveTlTargets,
+      ...report,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message || 'Failed to parse uploaded workbook.' });
+  }
+});
+
+router.post('/monthly-export-xlsx', (req, res) => {
+  try {
+    const { report } = req.body || {};
+    if (!report || !Array.isArray(report.summary_rows)) {
+      return res.status(400).json({ error: 'Invalid report data to export.' });
+    }
+    const xlsxBuf = buildMonthlyExportWorkbook(report);
+    const fname = `Incentive-Summary-${new Date().toISOString().slice(0, 10)}.xlsx`;
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
+    res.send(xlsxBuf);
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Failed to export Excel workbook.' });
+  }
 });
 
 export default router;

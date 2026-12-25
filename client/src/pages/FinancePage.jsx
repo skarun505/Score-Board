@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
+import MonthlyPayoutImport from '../components/MonthlyPayoutImport.jsx';
 
 function FinanceLogin({ onLogin }) {
   const [code, setCode] = useState('');
@@ -666,6 +667,9 @@ export default function FinancePage() {
         </button>
         <button className={`admin-tab ${tab === 'audit' ? 'active' : ''}`} onClick={() => setTab('audit')}>
           <i className="fas fa-shield-check" /> Payout Audit Log
+        </button>
+        <button className={`admin-tab ${tab === 'import' ? 'active' : ''}`} onClick={() => setTab('import')}>
+          <i className="fas fa-file-excel" /> Monthly Excel Import
         </button>
       </nav>
 
@@ -1383,6 +1387,10 @@ export default function FinancePage() {
               </table>
             </div>
           </section>
+        )}
+
+        {tab === 'import' && (
+          <MonthlyPayoutImport token={token} />
         )}
 
         {tab === 'slabs' && (
