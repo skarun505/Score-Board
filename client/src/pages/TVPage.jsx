@@ -5,7 +5,23 @@ import { play, unlockAudio, isUnlocked } from '../sound.js';
 import { api } from '../api.js';
 
 const STALE_MS = 75_000;
+const WORK_START_HOUR_IST = 9;  // 9:00 AM IST
+const WORK_END_HOUR_IST = 20;   // 8:00 PM IST
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function isWorkingHoursIST(ts = Date.now()) {
+  try {
+    const hourStr = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      hour12: false,
+    }).format(new Date(ts));
+    const hour = Number(hourStr) % 24;
+    return hour >= WORK_START_HOUR_IST && hour < WORK_END_HOUR_IST;
+  } catch {
+    return true;
+  }
+}
 
 function fireConfetti(big) {
   const end = Date.now() + (big ? 4000 : 2000);
@@ -176,6 +192,14 @@ export default function TVPage() {
   const [online, setOnline] = useState(false);
   const [lastUpdate, setLastUpdate] = useState(0);
   const [now, setNow] = useState(Date.now());
+  const [forceWake, setForceWake] = useState(false);
+  const inWorkingHours = isWorkingHoursIST(now);
+  const isSleeping = !inWorkingHours && !forceWake;
+
+  // Reset manual override once regular working hours begin at 9:00 AM IST
+  useEffect(() => {
+    if (inWorkingHours && forceWake) setForceWake(false);
+  }, [inWorkingHours, forceWake]);
   const [celebration, setCelebration] = useState(null);
   const [wheelCelebration, setWheelCelebration] = useState(null);
   const [slabCelebration, setSlabCelebration] = useState(null);
@@ -228,8 +252,9 @@ export default function TVPage() {
   const queue = useRef([]);
   const busy = useRef(false);
 
-  // Fast REST snapshot fallback on mount for instant zero-lag rendering
+  // Fast REST snapshot fallback on mount (skipped during off-hours sleep so Render can spin down)
   useEffect(() => {
+    if (isSleeping) return;
     const qKey = key ? `?key=${encodeURIComponent(key)}` : '';
     api(`/api/dashboard${qKey}`)
       .then((d) => {
@@ -244,7 +269,7 @@ export default function TVPage() {
           setConnError('Authentication required. Invalid or missing TV Key.');
         }
       });
-  }, [key]);
+  }, [key, isSleeping]);
 
   async function pump() {
     if (busy.current) return;
@@ -271,6 +296,10 @@ export default function TVPage() {
     if (autoSound) {
       unlockAudio();
       setSoundReady(true);
+    }
+    if (isSleeping) {
+      setOnline(false);
+      return;
     }
     const token = localStorage.getItem('token') || undefined;
     const s = connectSocket({ tvKey: key || undefined, token });
@@ -336,7 +365,7 @@ export default function TVPage() {
       }, 6000);
     });
     return () => s.close();
-  }, [key]);
+  }, [key, isSleeping]);
 
   /* Live clock */
   useEffect(() => {
@@ -369,16 +398,7 @@ export default function TVPage() {
     return () => clearInterval(t);
   }, []);
 
-  /* Nightly auto-reload at 03:30 IST */
-  useEffect(() => {
-    const t = setInterval(() => {
-      const d = new Date();
-      if (d.getHours() === 3 && d.getMinutes() === 30 && performance.now() > 120_000) {
-        location.reload();
-      }
-    }, 20_000);
-    return () => clearInterval(t);
-  }, []);
+  /* Working hours guard: Render sleeps cleanly from 8:00 PM to 9:00 AM IST (no 3:30 AM wake-up reload) */
 
   /* Burn-in protection: subtle micro-jitter */
   useEffect(() => {
@@ -426,7 +446,22 @@ export default function TVPage() {
     return (
       <div className="tv-root">
         <div className="tv-connecting-box">
-          {connError ? (
+          {isSleeping ? (
+            <>
+              <div style={{ fontSize: '3.2rem', color: '#3b82f6' }}><i className="fas fa-moon" /></div>
+              <div className="tv-wait-title">Floor Resting · Off Hours</div>
+              <p className="muted" style={{ maxWidth: '420px', margin: '0.4rem auto 0' }}>
+                Live broadcast runs <b>9:00 AM – 8:00 PM IST</b> to conserve cloud hours. It will reconnect automatically at 9:00 AM IST.
+              </p>
+              <button
+                type="button"
+                onClick={() => setForceWake(true)}
+                style={{ marginTop: '1rem', padding: '0.65rem 1.4rem', background: '#2563eb', color: '#fff', border: 'none', borderRadius: '0.7rem', fontWeight: 800, cursor: 'pointer' }}
+              >
+                <i className="fas fa-bolt" /> Wake Now
+              </button>
+            </>
+          ) : connError ? (
             <>
               <div style={{ fontSize: '3rem', color: '#ef4444' }}><i className="fas fa-shield-halved" /></div>
               <div className="tv-wait-title" style={{ color: '#ef4444' }}>TV Screen Authorization</div>
@@ -481,8 +516,34 @@ export default function TVPage() {
           <span>NEW #1! <b>{overtakeBanner.tl_name}</b> JUST TOOK THE LEAD ({overtakeBanner.sales}/{overtakeBanner.target} · {overtakeBanner.pct}%)</span>
         </div>
       )}
-      {/* Stale Connection Warning Banner */}
-      {stale && (
+      {/* Off-Hours Sleep Banner (keeps last 8 PM scoreboard visible while disconnecting Socket.IO) */}
+      {isSleeping ? (
+        <div
+          style={{
+            background: '#eff6ff',
+            border: '1.5px solid #93c5fd',
+            color: '#1e3a8a',
+            padding: '0.45em 1em',
+            borderRadius: '0.65em',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '0.8em',
+            fontWeight: 700,
+            fontSize: '0.85em',
+            marginBottom: '0.45em',
+          }}
+        >
+          <span><i className="fas fa-moon" /> Resting for the night (9:00 AM – 8:00 PM IST) · Auto-resumes at 9:00 AM</span>
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); setForceWake(true); }}
+            style={{ background: '#2563eb', color: '#fff', border: 'none', borderRadius: '99px', padding: '0.25em 0.8em', fontWeight: 800, cursor: 'pointer' }}
+          >
+            Wake Now
+          </button>
+        </div>
+      ) : stale && (
         <div className="tv-stale-banner">
           <i className="fas fa-exclamation-triangle"></i> LIVE FEED DELAYED · Last synchronized {agoSec}s ago · Reconnecting…
         </div>
